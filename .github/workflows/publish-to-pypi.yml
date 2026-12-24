@@ -4,7 +4,8 @@ name: Publish Python 🐍 distribution to PyPI
 # que se puede hacer con una release mala es yankearla y sacar otra. Por eso todo lo que
 # verifica va **antes** de publicar y no después.
 #
-# Se dispara por el tag prefijado (`hexcore-v*`) o por `workflow_dispatch` desde `bump_ver.yml`.
+# Se dispara por el tag prefijado (`hexcore-v*`) o por `workflow_dispatch` desde
+# `bump_ver.yml` después de mergear el PR de bump.
 # El segundo camino es necesario porque los pushes autenticados con `GITHUB_TOKEN` no disparan
 # otros workflows. En ambos casos el ref es el tag que se va a publicar.
 #

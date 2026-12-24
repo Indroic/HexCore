@@ -51,9 +51,17 @@ Since the commits are already conventional and `commitizen` is already configure
 cz bump            # computes the version, tags, and regenerates the CHANGELOG
 ```
 
-**This repo has two independent release pipelines, one per package** — CI runs both on
-every push to `master` (`bump_ver.yml`, jobs `bump-version` and
-`bump-version-darwin-client`), and neither is triggered by hand:
+**This repo has two independent release pipelines, one per package** — CI checks each push to
+`master` (`bump_ver.yml`, jobs `bump-version` and `bump-version-darwin-client`) and opens a
+version-bump PR when that package needs a release. Once required checks pass and the PR is
+merged, CI creates the tag and starts the matching publication workflow.
+
+The bump workflow uses a GitHub App to open PRs so GitHub runs the normal `pull_request`
+checks. Create an App installed only on `Indroic/HexCore` with **Contents: read and write** and
+**Pull requests: read and write**, then add the App ID as the `RELEASE_APP_ID` Actions secret
+and its private key as `RELEASE_APP_PRIVATE_KEY`. The workflow requests only write access to
+contents and pull requests for its short-lived installation token; it does not bypass branch
+protections.
 
 | | `packages/hexcore/` | `packages/darwin-client/` |
 |---|---|---|
