@@ -6,24 +6,16 @@ name: Bump version
 # la acción no expone; y con dos paquetes en el repo (Python + el cliente TS futuro) hacen
 # falta dos configuraciones de commitizen que la acción no contempla.
 #
-# El checkout usa `PERSONAL_ACCESS_TOKEN` y no `GITHUB_TOKEN` a propósito: un push hecho con
-# `GITHUB_TOKEN` no dispara otros workflows (protección de GitHub contra recursión), y
-# `publish-to-pypi.yml` necesita que el push de este job dispare el workflow de publicación
-# por el tag. Con `GITHUB_TOKEN` ese disparo nunca llega.
-#
-# Verificar antes de depender de este workflow para una release real: que
-# `PERSONAL_ACCESS_TOKEN` sea un token con permiso de escritura sobre contenidos de este repo
-# y que no esté por vencer.
+# Los bumps usan `GITHUB_TOKEN` para checkout y push. Como los pushes autenticados con ese token
+# no disparan otros workflows, cada job invoca directamente su workflow de publicación por
+# `workflow_dispatch` después de pushear el tag.
 on:
   push:
     branches:
       - master
 
 permissions:
-  # `contents: write` es para el `GITHUB_TOKEN` que usa el step "Release" al crear la
-  # release por la API. El push del commit y el tag va por `PERSONAL_ACCESS_TOKEN`, no por
-  # este permiso.
-  contents: write
+  contents: read
 
 jobs:
   # ── Qué paquete tocó este push ──────────────────────────────────────────────
@@ -101,6 +93,9 @@ jobs:
     if: ${{ needs.changes.outputs.hexcore == 'true' }}
     runs-on: ubuntu-latest
     name: "Bump version and create changelog with commitizen"
+    permissions:
+      contents: write
+      actions: write
     defaults:
       run:
         working-directory: packages/hexcore
@@ -108,7 +103,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          token: ${{ github.token }}
           fetch-depth: 0
 
       - name: Install uv
@@ -205,6 +200,12 @@ jobs:
           git push origin HEAD:master
           git push origin "${{ steps.cz.outputs.tag }}"
 
+      - name: Disparar la publicación en PyPI
+        if: steps.cz.outputs.bumped == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-to-pypi.yml --ref "${{ steps.cz.outputs.tag }}"
+
       - name: Release
         if: steps.cz.outputs.bumped == 'true'
         uses: softprops/action-gh-release@v1
@@ -247,6 +248,9 @@ jobs:
       needs.bump-version.result != 'cancelled'
     runs-on: ubuntu-latest
     name: "Bump version and changelog de darwin-client con commitizen"
+    permissions:
+      contents: write
+      actions: write
     defaults:
       run:
         working-directory: packages/darwin-client
@@ -254,7 +258,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          token: ${{ github.token }}
           # Explícito y no el SHA que disparó el workflow: si `bump-version` (el job de
           # arriba) acaba de pushear un commit, ese commit tiene que estar en el checkout
           # de este job para no pushear después sobre una base vieja.
@@ -336,6 +340,12 @@ jobs:
         run: |
           git push origin HEAD:master
           git push origin "${{ steps.cz.outputs.tag }}"
+
+      - name: Disparar la publicación en npm
+        if: steps.cz.outputs.bumped == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-darwin-client-to-npm.yml --ref "${{ steps.cz.outputs.tag }}"
 
       - name: Release
         if: steps.cz.outputs.bumped == 'true'
