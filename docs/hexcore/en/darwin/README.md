@@ -123,6 +123,17 @@ both: matching the row id only, closing a session by its `session_id` would sile
 family with any revoked row is over. The repository does not touch the denylist:
 `SessionService.revoke` is what also cuts the access tokens in flight.
 
+#### Attaching application state
+
+Key application-owned session state by `Principal.session_id`:
+
+```python
+state_by_session[principal.session_id] = state
+```
+
+The key survives refresh. Clear the associated state when the session is revoked or expires; do not
+key it by the rotating refresh-token row.
+
 #### Upgrade order
 
 Old and new code do not agree on what a `sid` means, so **do not run them side by side**:
