@@ -1,3 +1,16 @@
+## hexcore-v11.8.0 (2026-12-24)
+
+### Feat
+
+- **ci**: allow manual release bump recovery
+
+### Fix
+
+- **ci**: route version bumps through GitHub App PRs
+- **darwin**: document stable session state
+- **darwin**: revocar durante una rotación no deja la sesión viva
+- **darwin**: el session_id no cambia al refrescar el token
+
 ## hexcore-v11.7.0 (2026-11-18)
 
 ### Feat
