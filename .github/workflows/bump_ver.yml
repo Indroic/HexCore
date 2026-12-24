@@ -6,13 +6,29 @@ name: Bump version
 # la acción no expone; y con dos paquetes en el repo (Python + el cliente TS futuro) hacen
 # falta dos configuraciones de commitizen que la acción no contempla.
 #
-# Los bumps usan `GITHUB_TOKEN` para checkout y push. Como los pushes autenticados con ese token
-# no disparan otros workflows, cada job invoca directamente su workflow de publicación por
-# `workflow_dispatch` después de pushear el tag.
+# Los bumps se proponen como PR con un token de GitHub App (`RELEASE_APP_ID` y
+# `RELEASE_APP_PRIVATE_KEY` en Actions secrets). Los PRs creados con `GITHUB_TOKEN` no disparan
+# los checks requeridos. El tag y la publicación se crean sólo después de mergear el PR.
 on:
   push:
     branches:
       - master
+  pull_request:
+    branches:
+      - master
+    types:
+      - closed
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package(s) whose commits should be evaluated for a release
+        type: choice
+        required: true
+        default: both
+        options:
+          - hexcore
+          - darwin-client
+          - both
 
 permissions:
   contents: read
@@ -31,7 +47,7 @@ jobs:
   # changelog de commitizen. Ver `CONTRIBUTING.md` §4.
   changes:
     name: "Qué paquete tocó este push"
-    if: ${{ !startsWith(github.event.head_commit.message, 'bump:') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'bump:') && !contains(github.event.head_commit.message, 'automation/bump-')) }}
     runs-on: ubuntu-latest
     outputs:
       hexcore: ${{ steps.filtro.outputs.hexcore }}
@@ -48,6 +64,7 @@ jobs:
         id: filtro
         env:
           BASE: ${{ github.event.before }}
+          MANUAL_PACKAGE: ${{ github.event.inputs.package }}
           # `docs/hexcore/` cuenta como hexcore y `docs/darwin-client/` como el cliente: una
           # corrección de documentación con un `fix:` en el subject merece salir publicada en
           # el changelog del paquete que documenta.
@@ -55,6 +72,32 @@ jobs:
           PATRON_CLIENTE: '^(packages/darwin-client/|docs/darwin-client/|package\.json$|package-lock\.json$)'
         run: |
           set -euo pipefail
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+              echo "::error::Manual release bumps must run against master."
+              exit 1
+            fi
+            case "$MANUAL_PACKAGE" in
+              hexcore)
+                echo "hexcore=true" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=false" >> "$GITHUB_OUTPUT"
+                ;;
+              darwin-client)
+                echo "hexcore=false" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=true" >> "$GITHUB_OUTPUT"
+                ;;
+              both)
+                echo "hexcore=true" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=true" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::Unknown package selection: $MANUAL_PACKAGE"
+                exit 1
+                ;;
+            esac
+            exit 0
+          fi
 
           # Sin una base utilizable —el primer push de la rama, un force-push, o un historial
           # que no la contiene— no hay diff que calcular. Se bumpean los dos: equivocarse hacia
@@ -95,7 +138,6 @@ jobs:
     name: "Bump version and create changelog with commitizen"
     permissions:
       contents: write
-      actions: write
     defaults:
       run:
         working-directory: packages/hexcore
@@ -104,6 +146,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: ${{ github.token }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install uv
@@ -186,42 +229,53 @@ jobs:
             git tag -f "${{ steps.cz.outputs.tag }}"
           fi
 
-      - name: Pushear el commit y el tag
-        # Dos `git push` separados y **no** `git push --follow-tags`: empujar la rama y el
-        # tag en una sola invocación no dispara el `on: push: tags:` de
-        # publish-to-pypi.yml — probado a mano contra el repo real. GitHub sólo generó el
-        # evento de push por tag cuando el tag se empujó en su propio comando; con
-        # `--follow-tags` junto a la rama, el release quedaba taggeado pero jamás publicado,
-        # sin ningún error visible. Encontrado porque hexcore-v9.1.0 y hexcore-v9.2.0 quedaron
-        # en el repo sin que `publish-to-pypi.yml` corriera ni una vez.
+      - name: Crear token de GitHub App
+        if: steps.cz.outputs.bumped == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Configurar autenticación de git
+        if: steps.cz.outputs.bumped == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh auth setup-git
+
+      - name: Abrir o actualizar PR de release
         if: steps.cz.outputs.bumped == 'true'
         working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git push origin HEAD:master
-          git push origin "${{ steps.cz.outputs.tag }}"
+          branch="automation/bump-hexcore-${{ steps.cz.outputs.tag }}"
+          title="$(git log -1 --format=%s)"
+          body="Automated hexcore version bump. Merge after required checks pass; the tag and PyPI release are created after merge."
+          git push --force origin "HEAD:refs/heads/$branch"
 
-      - name: Disparar la publicación en PyPI
-        if: steps.cz.outputs.bumped == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run publish-to-pypi.yml --ref "${{ steps.cz.outputs.tag }}"
-
-      - name: Release
-        if: steps.cz.outputs.bumped == 'true'
-        uses: softprops/action-gh-release@v1
-        with:
-          generate_release_notes: true
-          tag_name: ${{ steps.cz.outputs.tag }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          existing="$(gh pr list --head "$branch" --state all --json number,state,mergedAt --jq '.[0] | if . == null then "" else "\(.number)|\(.state)|\(.mergedAt // "")" end')"
+          if [ -z "$existing" ]; then
+            gh pr create --base master --head "$branch" --title "$title" --body "$body"
+          else
+            IFS='|' read -r pr_number state merged_at <<< "$existing"
+            if [ -n "$merged_at" ]; then
+              echo "::error::The bump PR for $branch is already merged. Check that its release tag was created."
+              exit 1
+            fi
+            if [ "$state" = "CLOSED" ]; then
+              gh pr reopen "$pr_number"
+            fi
+            gh pr edit "$pr_number" --title "$title" --body "$body"
+          fi
 
   # Segunda configuración de commitizen, independiente de la de arriba — ver el comentario
-  # sobre "dos paquetes, dos configuraciones" al principio de este archivo. `needs:
-  # bump-version` no es porque dependa de su resultado (por eso el `if` no exige `success`,
-  # sólo que no haya fallado): es sólo para serializar los dos jobs, que si no correrían en
-  # paralelo y pushearían a `master` desde el mismo commit base — el segundo en llegar
-  # rebotaría por "non-fast-forward". Al encadenarlos, este job hace `checkout` de `master`
-  # *después* de que el primero ya empujó el suyo.
+  # sobre "dos paquetes, dos configuraciones" al principio de este archivo. Se ejecuta después
+  # del job Python para abrir los PRs en orden cuando el mismo push toca ambos paquetes.
   #
   # Bootstrap: `darwin-client-v0.1.0` se taggeó a mano (sin pasar por `cz bump`) el día que
   # se armó este workflow, con un `CHANGELOG.md` semilla escrito a mano — no generado. Sin
@@ -250,7 +304,6 @@ jobs:
     name: "Bump version and changelog de darwin-client con commitizen"
     permissions:
       contents: write
-      actions: write
     defaults:
       run:
         working-directory: packages/darwin-client
@@ -259,9 +312,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: ${{ github.token }}
-          # Explícito y no el SHA que disparó el workflow: si `bump-version` (el job de
-          # arriba) acaba de pushear un commit, ese commit tiene que estar en el checkout
-          # de este job para no pushear después sobre una base vieja.
+          persist-credentials: false
+          # Parte de master, no del commit que disparó el workflow, para que la PR se base
+          # en el tip actual incluso si hubo otro merge mientras corría el job Python.
           ref: master
           fetch-depth: 0
 
@@ -331,27 +384,111 @@ jobs:
             git tag -f "${{ steps.cz.outputs.tag }}"
           fi
 
-      - name: Pushear el commit y el tag
-        # Dos `git push` separados: el mismo motivo que en el job de hexcore, verificado
-        # empíricamente contra este repo — `--follow-tags` junto con la rama no dispara el
-        # `on: push: tags:` del workflow de publish.
+      - name: Crear token de GitHub App
         if: steps.cz.outputs.bumped == 'true'
-        working-directory: ${{ github.workspace }}
-        run: |
-          git push origin HEAD:master
-          git push origin "${{ steps.cz.outputs.tag }}"
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
 
-      - name: Disparar la publicación en npm
+      - name: Configurar autenticación de git
         if: steps.cz.outputs.bumped == 'true'
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh auth setup-git
+
+      - name: Abrir o actualizar PR de release
+        if: steps.cz.outputs.bumped == 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          branch="automation/bump-darwin-client-${{ steps.cz.outputs.tag }}"
+          title="$(git log -1 --format=%s)"
+          body="Automated darwin-client version bump. Merge after required checks pass; the tag and npm release are created after merge."
+          git push --force origin "HEAD:refs/heads/$branch"
+
+          existing="$(gh pr list --head "$branch" --state all --json number,state,mergedAt --jq '.[0] | if . == null then "" else "\(.number)|\(.state)|\(.mergedAt // "")" end')"
+          if [ -z "$existing" ]; then
+            gh pr create --base master --head "$branch" --title "$title" --body "$body"
+          else
+            IFS='|' read -r pr_number state merged_at <<< "$existing"
+            if [ -n "$merged_at" ]; then
+              echo "::error::The bump PR for $branch is already merged. Check that its release tag was created."
+              exit 1
+            fi
+            if [ "$state" = "CLOSED" ]; then
+              gh pr reopen "$pr_number"
+            fi
+            gh pr edit "$pr_number" --title "$title" --body "$body"
+          fi
+
+  publish-merged-bump:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      (startsWith(github.event.pull_request.head.ref, 'automation/bump-hexcore-') ||
+       startsWith(github.event.pull_request.head.ref, 'automation/bump-darwin-client-'))
+    runs-on: ubuntu-latest
+    name: "Tag and publish merged version bump"
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out merged PR
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Configurar identidad de git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Crear el tag de release
+        id: release
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          if [[ "$HEAD_REF" == automation/bump-hexcore-* ]]; then
+            version="$(python -c 'import tomllib; print(tomllib.load(open("packages/hexcore/pyproject.toml", "rb"))["project"]["version"])')"
+            tag="hexcore-v$version"
+            workflow="publish-to-pypi.yml"
+          else
+            version="$(python -c 'import json; print(json.load(open("packages/darwin-client/package.json"))["version"])')"
+            tag="darwin-client-v$version"
+            workflow="publish-darwin-client-to-npm.yml"
+          fi
+
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::El tag $tag ya existe. No se publicará automáticamente para evitar duplicar una release."
+            exit 1
+          fi
+
+          git tag -a "$tag" "$MERGE_SHA" -m "$tag"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
+
+      - name: Disparar la publicación
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run publish-darwin-client-to-npm.yml --ref "${{ steps.cz.outputs.tag }}"
+          TAG: ${{ steps.release.outputs.tag }}
+          WORKFLOW: ${{ steps.release.outputs.workflow }}
+        run: gh workflow run "$WORKFLOW" --ref "$TAG"
 
       - name: Release
-        if: steps.cz.outputs.bumped == 'true'
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          tag_name: ${{ steps.cz.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

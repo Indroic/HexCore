@@ -5,10 +5,10 @@ name: Publish darwin-client to npm
 # de npmjs.com, apuntando a este repo + este archivo de workflow — npm verifica el token OIDC
 # que emite GitHub Actions contra esa configuración en cada publish.
 #
-# El tag lo empuja bump_ver.yml (job `bump-version-darwin-client`). Como ese push usa
-# `GITHUB_TOKEN` y no dispara workflows dependientes, el job también permite que bump_ver.yml
-# invoque esta publicación por `workflow_dispatch`. `darwin-client-v*` es un tag_format propio
-# y no colisiona con `hexcore-v*` — ver `packages/darwin-client/.cz.toml`.
+# El tag lo empuja bump_ver.yml después de mergear el PR de release. Como ese push usa
+# `GITHUB_TOKEN` y no dispara workflows dependientes, bump_ver.yml invoca esta publicación por
+# `workflow_dispatch`. `darwin-client-v*` es un tag_format propio y no colisiona con
+# `hexcore-v*` — ver `packages/darwin-client/.cz.toml`.
 on:
   push:
     tags:
