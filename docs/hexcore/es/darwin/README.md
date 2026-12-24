@@ -118,6 +118,17 @@ tiene que hacer las dos cosas: comparando sólo el id de fila, cerrar una sesió
 no haría nada y no avisaría. Una familia con alguna fila revocada está terminada. El repositorio no
 toca la denylist: para cortar además los access tokens en vuelo está `SessionService.revoke`.
 
+#### Asociar estado de la aplicación
+
+Usá `Principal.session_id` como clave del estado de sesión que administra la aplicación:
+
+```python
+state_by_session[principal.session_id] = state
+```
+
+La clave no cambia al refrescar. Borrá el estado asociado cuando la sesión se revoque o venza; no
+uses como clave la fila del refresh token, que sí rota.
+
 #### Orden de actualización
 
 El código viejo y el nuevo no entienden lo mismo por `sid`, así que **no los corras a la vez**:
