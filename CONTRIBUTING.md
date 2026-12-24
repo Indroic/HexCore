@@ -61,7 +61,8 @@ checks. Create an App installed only on `Indroic/HexCore` with **Contents: read 
 **Pull requests: read and write**, then add the App ID as the `RELEASE_APP_ID` Actions secret
 and its private key as `RELEASE_APP_PRIVATE_KEY`. The workflow requests only write access to
 contents and pull requests for its short-lived installation token; it does not bypass branch
-protections.
+protections. To process an already-landed change after a failed automatic bump, run the
+`Bump version` workflow manually on `master` and choose the package (or `both`).
 
 | | `packages/hexcore/` | `packages/darwin-client/` |
 |---|---|---|

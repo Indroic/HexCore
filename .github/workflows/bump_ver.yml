@@ -18,6 +18,17 @@ on:
       - master
     types:
       - closed
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package(s) whose commits should be evaluated for a release
+        type: choice
+        required: true
+        default: both
+        options:
+          - hexcore
+          - darwin-client
+          - both
 
 permissions:
   contents: read
@@ -36,7 +47,7 @@ jobs:
   # changelog de commitizen. Ver `CONTRIBUTING.md` §4.
   changes:
     name: "Qué paquete tocó este push"
-    if: ${{ github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'bump:') && !contains(github.event.head_commit.message, 'automation/bump-') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'bump:') && !contains(github.event.head_commit.message, 'automation/bump-')) }}
     runs-on: ubuntu-latest
     outputs:
       hexcore: ${{ steps.filtro.outputs.hexcore }}
@@ -53,6 +64,7 @@ jobs:
         id: filtro
         env:
           BASE: ${{ github.event.before }}
+          MANUAL_PACKAGE: ${{ github.event.inputs.package }}
           # `docs/hexcore/` cuenta como hexcore y `docs/darwin-client/` como el cliente: una
           # corrección de documentación con un `fix:` en el subject merece salir publicada en
           # el changelog del paquete que documenta.
@@ -60,6 +72,32 @@ jobs:
           PATRON_CLIENTE: '^(packages/darwin-client/|docs/darwin-client/|package\.json$|package-lock\.json$)'
         run: |
           set -euo pipefail
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+              echo "::error::Manual release bumps must run against master."
+              exit 1
+            fi
+            case "$MANUAL_PACKAGE" in
+              hexcore)
+                echo "hexcore=true" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=false" >> "$GITHUB_OUTPUT"
+                ;;
+              darwin-client)
+                echo "hexcore=false" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=true" >> "$GITHUB_OUTPUT"
+                ;;
+              both)
+                echo "hexcore=true" >> "$GITHUB_OUTPUT"
+                echo "darwin_client=true" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::Unknown package selection: $MANUAL_PACKAGE"
+                exit 1
+                ;;
+            esac
+            exit 0
+          fi
 
           # Sin una base utilizable —el primer push de la rama, un force-push, o un historial
           # que no la contiene— no hay diff que calcular. Se bumpean los dos: equivocarse hacia
