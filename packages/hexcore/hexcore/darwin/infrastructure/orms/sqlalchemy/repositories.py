@@ -26,7 +26,8 @@ import typing as t
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, exists, or_, select, update
+from sqlalchemy.orm import aliased
 
 from hexcore.infrastructure.repositories.orms.sqlalchemy.utils import filas_afectadas
 
@@ -216,7 +217,13 @@ class SqlAlchemySessionRepository(_BaseIdentityRepository, AbstractSessionReposi
         async with self._session_scope() as session:
             await session.execute(
                 update(self._model)
-                .where(self._model.id == session_id, self._model.revoked_at.is_(None))
+                .where(
+                    or_(
+                        self._model.id == session_id,
+                        self._model.family_id == session_id,
+                    ),
+                    self._model.revoked_at.is_(None),
+                )
                 .values(revoked_at=at)
             )
             await session.commit()
@@ -237,12 +244,16 @@ class SqlAlchemySessionRepository(_BaseIdentityRepository, AbstractSessionReposi
     async def get_live_in_family(
         self, family_id: UUID, *, at: datetime
     ) -> IdentitySession | None:
+        hermana = aliased(self._model)
         async with self._session_scope() as session:
             resultado = await session.execute(
                 select(self._model)
                 .where(
                     self._model.family_id == family_id,
-                    self._model.revoked_at.is_(None),
+                    ~exists().where(
+                        hermana.family_id == family_id,
+                        hermana.revoked_at.is_not(None),
+                    ),
                     self._model.consumed_at.is_(None),
                     self._model.expires_at > at,
                 )

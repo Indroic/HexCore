@@ -620,6 +620,16 @@ class SessionService:
         )
         siguiente = await self._sessions.add(siguiente)
 
+        # Un sign-out, un `revoke_all_for` o un reuso pueden caer entre que se consumió la fila
+        # anterior y se creó ésta: revocan la familia sin verla, y nacería viva. La fila
+        # anterior sí la alcanzaron, así que se relee y, si está revocada, se corta todo.
+        reemplazada = await self._sessions.get(anterior.id)
+        if reemplazada is not None and reemplazada.revoked_at is not None:
+            await self._cortar_familia(
+                anterior.family_id, at=ahora, reason="revoked-during-rotation"
+            )
+            raise TokenRevokedError("La sesión fue revocada.")
+
         impersonacion = None
         if anterior.is_impersonated:
             impersonacion = Impersonation(

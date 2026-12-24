@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,6 +59,97 @@ PASS = "una frase larga y buena"
 @background_command(queue="sesiones")
 class AnotarAccion(Command):
     nota: str = "x"
+
+
+class _Coleccion:
+    """
+    Un `SessionDocument` en memoria que **evalúa** los filtros del adaptador de Beanie.
+
+    No es Mongo: cubre lo que el adaptador de sesiones usa (igualdades, `>`, `$or`, `$set`).
+    """
+
+    def __init__(self) -> None:
+        self.docs: list[SimpleNamespace] = []
+
+        class _Campo:
+            def __init__(self, nombre: str) -> None:
+                self.nombre = nombre
+
+            def __eq__(self, valor: object) -> object:  # type: ignore[override]
+                return (self.nombre, "==", valor)
+
+            def __ne__(self, valor: object) -> object:  # type: ignore[override]
+                return (self.nombre, "!=", valor)
+
+            def __gt__(self, valor: object) -> object:
+                return (self.nombre, ">", valor)
+
+        for campo in ("entity_id", "family_id", "revoked_at", "consumed_at", "expires_at"):
+            setattr(self, campo, _Campo(campo))
+
+    def __call__(self, **datos: object) -> SimpleNamespace:
+        doc = SimpleNamespace(**datos)
+
+        async def insert() -> None:
+            self.docs.append(doc)
+
+        doc.insert = insert
+        return doc
+
+    def find_one(self, *filtros: object) -> "_Consulta":
+        return _Consulta(self, filtros, una=True)
+
+    def find(self, *filtros: object) -> "_Consulta":
+        return _Consulta(self, filtros, una=False)
+
+
+def _cumple(doc: SimpleNamespace, filtro: object) -> bool:
+    if not isinstance(filtro, tuple):  # `Or(...)` de Beanie
+        return any(_cumple(doc, f) for f in filtro.expressions)  # type: ignore[attr-defined]
+    nombre, operador, valor = filtro
+    real = getattr(doc, nombre)
+    if operador == "==":
+        return real == valor
+    if operador == "!=":
+        return real != valor
+    return real > valor
+
+
+class _Consulta:
+    def __init__(self, coleccion: _Coleccion, filtros: tuple, *, una: bool) -> None:
+        self.coleccion, self.filtros, self.una = coleccion, filtros, una
+        self.tope = 0
+
+    def _hallados(self) -> list[SimpleNamespace]:
+        return [d for d in self.coleccion.docs if all(_cumple(d, f) for f in self.filtros)]
+
+    def __await__(self):
+        async def _resolver() -> SimpleNamespace | None:
+            hallados = self._hallados()
+            return hallados[0] if hallados else None
+
+        return _resolver().__await__()
+
+    def sort(self, _orden: str) -> "_Consulta":
+        return self
+
+    def limit(self, tope: int) -> "_Consulta":
+        self.tope = tope
+        return self
+
+    async def to_list(self) -> list[SimpleNamespace]:
+        hallados = sorted(self._hallados(), key=lambda d: d.created_at, reverse=True)
+        return hallados[: self.tope or None]
+
+    async def update(self, operacion: dict, **_: object) -> SimpleNamespace:
+        hallados = self._hallados()[: 1 if self.una else None]
+        for doc in hallados:
+            doc.__dict__.update(operacion["$set"])
+        return SimpleNamespace(modified_count=len(hallados))
+
+
+def coleccion_en_memoria() -> _Coleccion:
+    return _Coleccion()
 
 
 class _Eventos:
@@ -234,17 +326,14 @@ async def test_los_eventos_llevan_el_id_estable(contenedor, sesiones, eventos, r
 
 
 # ── El sobre de las colas ─────────────────────────────────────────────────────
-def _sellar(contenedor, usuario, session_id):
+async def _restaurar(contenedor, usuario, session_id) -> None:
+    """Sella un sobre para esa sesión y lo restaura, como haría el worker."""
     principal = Principal(user_id=usuario.id, session_id=session_id)
     contexto = AuthContext(actor=principal, subject=principal, transport="cookie")
-    return contenedor.envelope_codec().seal(contexto, AnotarAccion())
-
-
-async def _restaurar(contenedor, sellado):
-    async with contenedor.envelope_restorer().restore(sellado, AnotarAccion()):
-        actual = current_auth()
-        assert actual is not None
-        return actual.actor.session_id
+    comando = AnotarAccion()
+    sellado = contenedor.envelope_codec().seal(contexto, comando)
+    async with contenedor.envelope_restorer().restore(sellado, comando):
+        assert current_auth() is not None
 
 
 @pytest.mark.anyio
@@ -288,6 +377,33 @@ async def test_un_sobre_con_el_id_de_una_fila_se_resuelve_por_su_familia(
 
 
 # ── El puerto ─────────────────────────────────────────────────────────────────
+async def _repositorio(contenedor, cual: str):
+    """El repositorio pedido y un id de usuario que sirva para sus filas."""
+    from uuid import uuid4
+
+    if cual == "sqlalchemy":
+        usuario, _ = await contenedor.identity_service().sign_up(email=MAIL, password=PASS)
+        return contenedor.sessions_repository(), usuario.id
+    if cual == "fake":
+        from hexcore.darwin.testing.fakes import FakeSessionRepository
+
+        return FakeSessionRepository(), uuid4()
+    pytest.importorskip("beanie")
+    from hexcore.darwin.infrastructure.orms.beanie.repositories import (
+        BeanieSessionRepository,
+    )
+
+    return BeanieSessionRepository(document=coleccion_en_memoria()), uuid4()
+
+
+def _buscar(repo, implementacion: str):
+    from hexcore.darwin.domain.ports import AbstractSessionRepository
+
+    if implementacion == "propia":
+        return repo.get_live_in_family
+    return AbstractSessionRepository.get_live_in_family.__get__(repo)
+
+
 def _fila(usuario_id, familia, **cambios) -> IdentitySession:
     from uuid import uuid4
 
@@ -308,29 +424,134 @@ def _fila(usuario_id, familia, **cambios) -> IdentitySession:
 async def test_la_fila_viva_de_una_familia(contenedor, repositorio, implementacion):
     from uuid import uuid4
 
-    from hexcore.darwin.domain.ports import AbstractSessionRepository
-    from hexcore.darwin.testing.fakes import FakeSessionRepository
-
-    repo = (
-        contenedor.sessions_repository()
-        if repositorio == "sqlalchemy"
-        else FakeSessionRepository()
-    )
-    usuario, _ = await contenedor.identity_service().sign_up(email=MAIL, password=PASS)
+    repo, usuario_id = await _repositorio(contenedor, repositorio)
     familia = uuid4()
-    buscar = (
-        repo.get_live_in_family
-        if implementacion == "propia"
-        else AbstractSessionRepository.get_live_in_family.__get__(repo)
-    )
+    buscar = _buscar(repo, implementacion)
 
-    await repo.add(_fila(usuario.id, familia, consumed_at=AHORA))
-    await repo.add(_fila(usuario.id, familia, revoked_at=AHORA))
-    await repo.add(_fila(usuario.id, familia, expires_at=AHORA))
+    await repo.add(_fila(usuario_id, familia, consumed_at=AHORA))
+    await repo.add(_fila(usuario_id, familia, expires_at=AHORA))
     assert await buscar(familia, at=AHORA) is None
 
-    viva = await repo.add(_fila(usuario.id, familia))
+    viva = await repo.add(_fila(usuario_id, familia))
     encontrada = await buscar(familia, at=AHORA)
 
     assert encontrada is not None and encontrada.id == viva.id
     assert await buscar(uuid4(), at=AHORA) is None
+
+
+# ── Revocar mientras se rota ──────────────────────────────────────────────────
+@pytest.mark.anyio
+@pytest.mark.parametrize("corte", ["sign_out", "sign_out_everywhere", "reuso"])
+async def test_revocar_entre_consumir_y_crear_no_resucita_la_sesion(
+    contenedor, sesiones, reloj, monkeypatch, corte
+):
+    """La revocación cae cuando la fila vieja ya se consumió y la nueva todavía no existe."""
+    usuario, sesion, primero = await _entrar(contenedor)
+    _, segundo = await _refrescar(sesiones, primero)
+    reloj.advance(seconds=11)
+
+    async def _cortar() -> None:
+        if corte == "sign_out":
+            await sesiones.revoke(sesion.family_id)
+        elif corte == "sign_out_everywhere":
+            await sesiones.revoke_all_for(usuario.id, reason="test")
+        else:
+            with pytest.raises(TokenRevokedError, match="reuso"):
+                await _refrescar(sesiones, primero)
+
+    repo = contenedor.sessions_repository()
+    agregar = repo.add
+    nuevas: list[IdentitySession] = []
+
+    async def _agregar_tras_el_corte(fila: IdentitySession) -> IdentitySession:
+        await _cortar()
+        nuevas.append(await agregar(fila))
+        return nuevas[-1]
+
+    monkeypatch.setattr(repo, "add", _agregar_tras_el_corte)
+
+    with pytest.raises(TokenRevokedError):
+        await _refrescar(sesiones, segundo)
+
+    nueva = await repo.get(nuevas[0].id)
+    assert nueva is not None and nueva.revoked_at is not None, "la fila nueva nace muerta"
+    with pytest.raises(WorkerContextIntegrityError, match="ya no está viva"):
+        await _restaurar(contenedor, usuario, sesion.family_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("implementacion", ["propia", "por_defecto"])
+@pytest.mark.parametrize("repositorio", ["sqlalchemy", "fake", "beanie"])
+async def test_una_familia_con_una_fila_revocada_no_esta_viva(
+    contenedor, repositorio, implementacion
+):
+    """
+    Si la revocación no alcanzó a la fila que una rotación estaba creando, queda viva al lado
+    de una revocada. La sesión está terminada igual.
+    """
+    from uuid import uuid4
+
+    repo, usuario_id = await _repositorio(contenedor, repositorio)
+    familia = uuid4()
+    await repo.add(_fila(usuario_id, familia, revoked_at=AHORA, created_at=AHORA))
+    await repo.add(
+        _fila(usuario_id, familia, created_at=AHORA + timedelta(seconds=1))
+    )
+
+    assert await _buscar(repo, implementacion)(familia, at=AHORA) is None
+
+
+# ── `repo.revoke` con el id estable ───────────────────────────────────────────
+@pytest.mark.anyio
+@pytest.mark.parametrize("repositorio", ["sqlalchemy", "fake", "beanie"])
+async def test_el_revoke_del_repositorio_acepta_el_id_estable(contenedor, repositorio):
+    from uuid import uuid4
+
+    repo, usuario_id = await _repositorio(contenedor, repositorio)
+    familia, otra = uuid4(), uuid4()
+    consumida = await repo.add(_fila(usuario_id, familia, consumed_at=AHORA))
+    viva = await repo.add(_fila(usuario_id, familia))
+    ajena = await repo.add(_fila(usuario_id, otra))
+
+    await repo.revoke(familia, at=AHORA, reason="logout")
+
+    for fila in (consumida, viva):
+        guardada = await repo.get(fila.id)
+        assert guardada is not None and guardada.revoked_at is not None
+    intacta = await repo.get(ajena.id)
+    assert intacta is not None and intacta.revoked_at is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("repositorio", ["sqlalchemy", "fake", "beanie"])
+async def test_el_revoke_del_repositorio_con_un_id_de_fila_toca_solo_esa(
+    contenedor, repositorio
+):
+    from uuid import uuid4
+
+    repo, usuario_id = await _repositorio(contenedor, repositorio)
+    familia = uuid4()
+    una = await repo.add(_fila(usuario_id, familia, consumed_at=AHORA))
+    otra = await repo.add(_fila(usuario_id, familia))
+
+    await repo.revoke(una.id, at=AHORA, reason="logout")
+
+    assert (await repo.get(una.id)).revoked_at is not None
+    assert (await repo.get(otra.id)).revoked_at is None
+
+
+@pytest.mark.anyio
+async def test_la_fila_viva_en_beanie(contenedor):
+    from uuid import uuid4
+
+    repo, usuario_id = await _repositorio(contenedor, "beanie")
+    familia = uuid4()
+    await repo.add(_fila(usuario_id, familia, consumed_at=AHORA))
+    await repo.add(_fila(usuario_id, familia, expires_at=AHORA))
+    assert await repo.get_live_in_family(familia, at=AHORA) is None
+
+    viva = await repo.add(_fila(usuario_id, familia))
+
+    encontrada = await repo.get_live_in_family(familia, at=AHORA)
+    assert encontrada is not None and encontrada.id == viva.id
+    assert await repo.get_live_in_family(uuid4(), at=AHORA) is None

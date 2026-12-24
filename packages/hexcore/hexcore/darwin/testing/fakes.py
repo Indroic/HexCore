@@ -252,12 +252,10 @@ class FakeSessionRepository(AbstractSessionRepository):
         aseverar *por qué* se revocó sin cablear un sink.
         """
         with self._lock:
-            sesion = self._por_id.get(session_id)
-            if sesion is not None:
-                self._por_id[session_id] = sesion.model_copy(
-                    update={"revoked_at": at}
-                )
-                self.reasons[session_id] = reason
+            for sid, sesion in list(self._por_id.items()):
+                if session_id in (sid, sesion.family_id) and sesion.revoked_at is None:
+                    self._por_id[sid] = sesion.model_copy(update={"revoked_at": at})
+                    self.reasons[sid] = reason
 
     async def list_family_session_ids(
         self, family_id: UUID, *, limit: int = 100
@@ -272,10 +270,10 @@ class FakeSessionRepository(AbstractSessionRepository):
         self, family_id: UUID, *, at: datetime
     ) -> IdentitySession | None:
         with self._lock:
-            for sesion in self._por_id.values():
-                if sesion.family_id == family_id and sesion.is_live_at(at):
-                    return _copiar(sesion)
-        return None
+            familia = [s for s in self._por_id.values() if s.family_id == family_id]
+        if any(s.revoked_at is not None for s in familia):
+            return None
+        return next((_copiar(s) for s in familia if s.is_live_at(at)), None)
 
     async def revoke_family(
         self, family_id: UUID, *, at: datetime, reason: str

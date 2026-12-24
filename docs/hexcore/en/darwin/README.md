@@ -118,6 +118,28 @@ reuse detection relies on. Upgrading changes three things:
 
 `SessionRefreshedEvent.previous_session_id` remains the id of the replaced row.
 
+`AbstractSessionRepository.revoke` accepts a row id or a `session_id`, and custom backends must do
+both: matching the row id only, closing a session by its `session_id` would silently do nothing. A
+family with any revoked row is over. The repository does not touch the denylist:
+`SessionService.revoke` is what also cuts the access tokens in flight.
+
+#### Upgrade order
+
+Old and new code do not agree on what a `sid` means, so **do not run them side by side**:
+
+1. **Workers first.** A new worker accepts envelopes from an old API; an old worker rejects every
+   envelope sealed by a new one.
+2. **Then replace the API in one step** (stop the old instances, start the new ones).
+
+While old and new API instances share a database, a **sign-out served by an old instance with a
+token issued by a new one does not revoke the session**: it denylists the id until `access_ttl`
+and the refresh token keeps working, so the session comes back. `sign-out-everywhere` does work on
+old instances. If a rolling deploy is unavoidable, route `sign-out` to the new instances only.
+
+**Rolling back** has the same effect for access tokens issued by the new code, for up to
+`access_ttl`; after that every token in use was issued by the old code. A sign-out made in that
+window has to be repeated, or use `sign-out-everywhere`.
+
 ### The algorithm is pinned, never the token's `alg`
 
 `joserfc` over `pyjwt` precisely because its API **forces** you to pass the list of allowed

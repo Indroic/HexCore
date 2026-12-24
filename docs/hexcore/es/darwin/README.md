@@ -113,6 +113,28 @@ depende la detección de reuso. Al actualizar cambian tres cosas:
 
 `SessionRefreshedEvent.previous_session_id` sigue siendo el id de la fila reemplazada.
 
+`AbstractSessionRepository.revoke` acepta un id de fila o un `session_id`, y un backend propio
+tiene que hacer las dos cosas: comparando sólo el id de fila, cerrar una sesión por su `session_id`
+no haría nada y no avisaría. Una familia con alguna fila revocada está terminada. El repositorio no
+toca la denylist: para cortar además los access tokens en vuelo está `SessionService.revoke`.
+
+#### Orden de actualización
+
+El código viejo y el nuevo no entienden lo mismo por `sid`, así que **no los corras a la vez**:
+
+1. **Primero los workers.** Un worker nuevo acepta los sobres de una API vieja; un worker viejo
+   rechaza todos los sobres sellados por una nueva.
+2. **Después reemplazá la API de una vez** (pará las instancias viejas y arrancá las nuevas).
+
+Mientras haya instancias de API viejas y nuevas sobre la misma base, un **sign-out atendido por una
+vieja con un token emitido por una nueva no revoca la sesión**: deniega el id durante `access_ttl`
+y el refresh token sigue funcionando, así que la sesión revive. `sign-out-everywhere` sí funciona en
+las instancias viejas. Si no podés evitar un despliegue gradual, mandá `sign-out` sólo a las nuevas.
+
+**Volver atrás** tiene el mismo efecto para los access tokens emitidos por el código nuevo, durante
+`access_ttl`; pasado ese tiempo todos los tokens en uso los emitió el viejo. Un sign-out hecho en
+esa ventana hay que repetirlo, o usar `sign-out-everywhere`.
+
 ### El algoritmo va pineado, nunca el `alg` del token
 
 `joserfc` sobre `pyjwt` justamente porque su API **obliga** a pasar la lista de algoritmos

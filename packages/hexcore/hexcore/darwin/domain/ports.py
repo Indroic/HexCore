@@ -185,6 +185,14 @@ class AbstractSessionRepository(abc.ABC):
 
     @abc.abstractmethod
     async def revoke(self, session_id: UUID, *, at: datetime, reason: str) -> None:
+        """
+        Marca revocada la fila `session_id`, o **todas las de la familia** si `session_id` es
+        un `family_id` —el `session_id` que ven los consumidores—.
+
+        Un repositorio propio tiene que aceptar los dos: comparando sólo contra el id de fila,
+        cerrar una sesión por su `session_id` no haría nada y no avisaría. No toca la
+        denylist: para cortar además los access tokens en vuelo está `SessionService.revoke`.
+        """
         raise NotImplementedError
 
     async def list_family_session_ids(
@@ -213,15 +221,26 @@ class AbstractSessionRepository(abc.ABC):
         """
         La fila viva de una familia en `at` —ni revocada, ni consumida, ni vencida—, o `None`.
 
+        **Una familia con alguna fila revocada está terminada**, aunque le quede otra sin
+        revocar: es lo que deja una revocación que coincide con una rotación.
+
         El `family_id` es el `session_id` que ven los consumidores: esto responde "¿sigue viva
         la sesión?". La implementación por defecto recorre `list_family_session_ids`; los
         backends incluidos lo resuelven con una sola consulta.
         """
+        viva: "IdentitySession | None" = None
         for fila_id in await self.list_family_session_ids(family_id):
             fila = await self.get(fila_id)
-            if fila is not None and fila.is_live_at(at):
-                return fila
-        return None
+            if fila is None:
+                continue
+            if fila.revoked_at is not None:
+                return None
+            if viva is not None:
+                # Ya se miró la anterior a la viva, que es la que la revocación alcanza.
+                break
+            if fila.is_live_at(at):
+                viva = fila
+        return viva
 
     @abc.abstractmethod
     async def revoke_family(self, family_id: UUID, *, at: datetime, reason: str) -> int:

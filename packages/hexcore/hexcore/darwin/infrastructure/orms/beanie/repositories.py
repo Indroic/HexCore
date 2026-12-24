@@ -28,6 +28,7 @@ import typing as t
 from datetime import UTC, datetime
 from uuid import UUID
 
+from beanie.odm.operators.find.logical import Or
 from beanie.odm.queries.update import UpdateResponse
 
 from hexcore.darwin.domain.entities import Account, IdentitySession, User, Verification
@@ -242,9 +243,14 @@ class BeanieSessionRepository(_BaseBeanieRepository, AbstractSessionRepository):
         tiene columna de motivo en ninguno de los dos backends.
         """
         del reason
-        await self._doc.find_one(self._doc.entity_id == session_id).update(
-            {"$set": {"revoked_at": at, "updated_at": datetime.now(UTC)}}
-        )
+        # `find` y no `find_one`: con un `family_id` son varios documentos.
+        await self._doc.find(
+            Or(
+                self._doc.entity_id == session_id,
+                self._doc.family_id == session_id,
+            ),
+            self._doc.revoked_at == None,  # noqa: E711
+        ).update({"$set": {"revoked_at": at, "updated_at": datetime.now(UTC)}})
 
     async def list_family_session_ids(
         self, family_id: UUID, *, limit: int = 100
@@ -261,9 +267,13 @@ class BeanieSessionRepository(_BaseBeanieRepository, AbstractSessionRepository):
     async def get_live_in_family(
         self, family_id: UUID, *, at: datetime
     ) -> IdentitySession | None:
+        if await self._doc.find_one(
+            self._doc.family_id == family_id,
+            self._doc.revoked_at != None,  # noqa: E711
+        ):
+            return None
         doc = await self._doc.find_one(
             self._doc.family_id == family_id,
-            self._doc.revoked_at == None,  # noqa: E711
             self._doc.consumed_at == None,  # noqa: E711
             self._doc.expires_at > at,
         )
