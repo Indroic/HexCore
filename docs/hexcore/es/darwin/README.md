@@ -93,6 +93,26 @@ robado revoca la familia entera en el primer intento.
 La denylist falla **cerrando** (`on_cache_error="deny"`), al revés que el `rate_limit` del
 framework y a propósito: un cache caído no puede convertirse en "todo el mundo pasa".
 
+### El `session_id` es estable
+
+Una sesión es la misma desde el sign-in hasta que termina. `Principal.session_id`, el `sid` del
+access token, `TokenPair.session_id`, `GET /auth/sessions` y el `session_id` de los eventos de
+sesión son la **familia** de rotación (`IdentitySession.family_id`), así que podés atarle estado.
+
+El refresh sigue rotando la **fila** (`IdentitySession.id`) y el refresh token, que es de lo que
+depende la detección de reuso. Al actualizar cambian tres cosas:
+
+- **El access token anterior vale hasta vencer** (`access_ttl`): comparte el `sid` con el nuevo,
+  así que rotar ya no lo pone en la denylist. El sign-out, la detección de reuso y
+  `revoke_all_for` deniegan la sesión y cortan todos sus access tokens.
+- **`sessions_repository().get(session_id)` devuelve `None`**: `get` busca filas. Usá
+  `get_live_in_family(session_id, at=ahora)`. `SessionService.revoke` acepta cualquiera de los dos.
+- **Los backends propios** tienen que implementar `get_live_in_family` o
+  `list_family_session_ids` (la implementación por defecto de la primera usa la segunda). Sin
+  ninguna, los mensajes encolados se rechazan.
+
+`SessionRefreshedEvent.previous_session_id` sigue siendo el id de la fila reemplazada.
+
 ### El algoritmo va pineado, nunca el `alg` del token
 
 `joserfc` sobre `pyjwt` justamente porque su API **obliga** a pasar la lista de algoritmos
@@ -142,13 +162,13 @@ se manda.
 
 #### CSRF y rotación
 
-El refresh **rota la sesión**: crea una con `sid` nuevo, y el token anti-CSRF es
-`HMAC(secreto, sid)`. Por lo tanto **cambia en cada refresh**. Una petición firmada *antes* del
-refresh —un reintento tras un 401, o una escritura que salió justo antes de que otra pestaña
-refrescara— llega con el token de la sesión anterior y se rechaza con 403, aunque el usuario no
-haya hecho nada mal.
+El token anti-CSRF es `HMAC(secreto, session_id)`, y el `session_id` no cambia al refrescar, así
+que **el token tampoco**: una petición firmada antes de un refresh sigue pasando.
 
-- **`POST /auth/refresh` siempre entrega el token nuevo** en la cabecera `X-CSRF-Token` (y en la
+El único rechazo con `code` propio es el de un token derivado del id de una **fila** de la sesión,
+que es el que obtuvo un cliente antes de actualizar a un `session_id` estable.
+
+- **`POST /auth/refresh` siempre entrega el token** en la cabecera `X-CSRF-Token` (y en la
   cookie de CSRF), igual que `sign-in`. Es lo que permite a un cliente que no lee la cookie
   firmar con el vigente sin pedirlo aparte.
 - **El 403 dice qué pasó.** El cuerpo conserva `error: "CsrfValidationError"` y agrega `code`:

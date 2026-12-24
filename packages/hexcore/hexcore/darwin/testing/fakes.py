@@ -268,6 +268,15 @@ class FakeSessionRepository(AbstractSessionRepository):
         familia.sort(key=lambda s: s.created_at, reverse=True)
         return [s.id for s in familia[:limit]]
 
+    async def get_live_in_family(
+        self, family_id: UUID, *, at: datetime
+    ) -> IdentitySession | None:
+        with self._lock:
+            for sesion in self._por_id.values():
+                if sesion.family_id == family_id and sesion.is_live_at(at):
+                    return _copiar(sesion)
+        return None
+
     async def revoke_family(
         self, family_id: UUID, *, at: datetime, reason: str
     ) -> int:
@@ -277,6 +286,7 @@ class FakeSessionRepository(AbstractSessionRepository):
             for sid, sesion in list(self._por_id.items()):
                 if sesion.family_id == family_id and sesion.revoked_at is None:
                     self._por_id[sid] = sesion.model_copy(update={"revoked_at": at})
+                    self.reasons[sid] = reason
                     revocadas += 1
         return revocadas
 

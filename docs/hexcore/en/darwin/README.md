@@ -99,6 +99,25 @@ The denylist fails **closed** (`on_cache_error="deny"`), the opposite of the fra
 `rate_limit` and deliberately so: a downed cache cannot be allowed to become "everybody gets
 in".
 
+### The `session_id` is stable
+
+A session is the same from sign-in until it ends. `Principal.session_id`, the access token's `sid`,
+`TokenPair.session_id`, `GET /auth/sessions` and the `session_id` of the session events are all
+the rotation **family** (`IdentitySession.family_id`), so you can safely attach state to it.
+
+The refresh still rotates the **row** (`IdentitySession.id`) and the refresh token, which is what
+reuse detection relies on. Upgrading changes three things:
+
+- **The previous access token stays valid until it expires** (`access_ttl`): its `sid` is shared
+  with the new one, so rotating no longer denylists it. Sign-out, reuse detection and
+  `revoke_all_for` denylist the session and cut every access token of it.
+- **`sessions_repository().get(session_id)` returns `None`**: `get` looks up rows. Use
+  `get_live_in_family(session_id, at=now)`. `SessionService.revoke` accepts either id.
+- **Custom backends** must implement `get_live_in_family` or `list_family_session_ids` (the
+  default of the former is built on the latter). With neither, queued messages are rejected.
+
+`SessionRefreshedEvent.previous_session_id` remains the id of the replaced row.
+
 ### The algorithm is pinned, never the token's `alg`
 
 `joserfc` over `pyjwt` precisely because its API **forces** you to pass the list of allowed
@@ -148,12 +167,13 @@ sent.
 
 #### CSRF and rotation
 
-The refresh **rotates the session**: it creates one with a new `sid`, and the anti-CSRF token is
-`HMAC(secret, sid)`. So it **changes on every refresh**. A request signed *before* the refresh — a
-retry after a 401, or a write sent just before another tab refreshed — arrives with the previous
-session's token and is rejected with 403, although the user did nothing wrong.
+The anti-CSRF token is `HMAC(secret, session_id)`, and the `session_id` does not change on refresh,
+so **neither does the token**: a request signed before a refresh still goes through.
 
-- **`POST /auth/refresh` always hands over the new token** in the `X-CSRF-Token` header (and in the
+The one rejection with its own `code` is a token derived from the id of a session **row**, which is
+what a client obtained before upgrading to a stable `session_id`.
+
+- **`POST /auth/refresh` always hands over the token** in the `X-CSRF-Token` header (and in the
   CSRF cookie), just like `sign-in`. That lets a client that cannot read the cookie sign with the
   current one without asking for it separately.
 - **The 403 says what happened.** The body keeps `error: "CsrfValidationError"` and adds `code`:

@@ -168,7 +168,9 @@ class AccessTokenClaims(BaseModel):
 
     Cada campo está porque su ausencia habilita un ataque concreto:
 
-    - ``sid``: ata el token a una fila de sesión. Sin él **no hay revocación posible**.
+    - ``sid``: ata el token a una sesión. Sin él **no hay revocación posible**. En el access
+      token es el id estable de la sesión (`family_id`); en el refresh token, el de la fila
+      que se consume al rotar.
     - ``act`` / ``sub``: actor y sujeto por separado, así la impersonación sobrevive al
       token en vez de perderse al re-derivar los claims desde el `sub`.
     - ``aud``: el transporte. Impide replayear una cookie como Bearer.

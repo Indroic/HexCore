@@ -178,6 +178,10 @@ class SessionService:
         servicio a mano. Con `None` por default, no pasar nada significa preguntar en vez de
         afirmar que no hay ninguno.
 
+        El identificador de la sesión hacia afuera es `family_id` —el del access token, el
+        `Principal`, `TokenPair.session_id` y los eventos— y no cambia mientras la sesión viva.
+        `IdentitySession.id` es el de la **fila**, que se reemplaza en cada rotación.
+
         Devuelve la sesión persistida y el par. El **token en claro no vuelve a estar
         disponible**: la fila guarda su hash, así que si lo perdés hay que crear otra sesión.
         """
@@ -231,14 +235,14 @@ class SessionService:
         contexto: AuthContext[t.Any] = AuthContext(
             actor=Principal(
                 user_id=actor.id,
-                session_id=sesion.id,
+                session_id=sesion.family_id,
                 email=actor.email,
                 roles=resuelto.roles,
                 scopes=resuelto.scopes,
                 status=resuelto.status,
             ),
             subject=Principal(
-                user_id=afectado.id, session_id=sesion.id, email=afectado.email
+                user_id=afectado.id, session_id=sesion.family_id, email=afectado.email
             ),
             transport=transport,
             impersonation=impersonacion,
@@ -251,7 +255,7 @@ class SessionService:
                 actor_user_id=actor.id,
                 subject_user_id=afectado.id,
                 impersonated=es_impersonacion,
-                session_id=sesion.id,
+                session_id=sesion.family_id,
                 transport=transport,
                 client_ip=ip_address,
                 user_agent=user_agent,
@@ -293,9 +297,11 @@ class SessionService:
         sesion: IdentitySession,
         actor: User,
     ) -> TokenPair:
+        # El access token nombra la sesión (estable); el refresh token nombra la **fila**,
+        # que es lo que `consume_for_rotation` consume y lo que permite detectar el reuso.
         acceso = await self._issuer.issue_access(
             contexto,
-            session_id=sesion.id,
+            session_id=sesion.family_id,
             generation=actor.token_generation,
             scopes=contexto.actor.scopes,
         )
@@ -306,7 +312,7 @@ class SessionService:
             access_token=acceso,
             refresh_token=refresco,
             expires_in=int(self._config.tokens.access_ttl.total_seconds()),
-            session_id=sesion.id,
+            session_id=sesion.family_id,
         )
 
     # ── Verificar ─────────────────────────────────────────────────────────────
@@ -386,16 +392,16 @@ class SessionService:
 
     async def previous_session_ids(self, session_id: UUID, *, limit: int = 100) -> list[UUID]:
         """
-        Los `sid` de las sesiones **anteriores** de la familia de `session_id` (sin incluirla).
+        Los ids de **fila** de la familia de `session_id`, sin `session_id` mismo.
 
-        Existe para que `CsrfMiddleware` reconozca un token anti-CSRF que fue válido para la
-        sesión que el refresh acaba de reemplazar. Lee la base, pero sólo en el camino de
-        rechazo y con tope: el camino feliz de un request no lo llama.
+        Existe para que `CsrfMiddleware` reconozca un token anti-CSRF derivado del id de una
+        fila, que es el que tiene un cliente que lo obtuvo antes de que el `session_id` fuera
+        estable. Acepta el `session_id` o el id de una fila. Lee la base, pero sólo en el
+        camino de rechazo y con tope: el camino feliz de un request no lo llama.
         """
-        sesion = await self._sessions.get(session_id)
-        if sesion is None:
-            return []
-        ids = await self._sessions.list_family_session_ids(sesion.family_id, limit=limit)
+        fila = await self._sessions.get(session_id)
+        familia = fila.family_id if fila is not None else session_id
+        ids = await self._sessions.list_family_session_ids(familia, limit=limit)
         return [sid for sid in ids if sid != session_id]
 
     # ── Rotar ─────────────────────────────────────────────────────────────────
@@ -539,7 +545,7 @@ class SessionService:
                 "nuevo; si no lo tenés, volvé a iniciar sesión."
             )
 
-        revocadas = await self._sessions.revoke_family(
+        revocadas = await self._cortar_familia(
             sesion.family_id, at=ahora, reason="reuse-detected"
         )
         await self._publicar(
@@ -547,7 +553,7 @@ class SessionService:
                 actor_user_id=sesion.actor_user_id,
                 subject_user_id=sesion.subject_user_id,
                 impersonated=sesion.is_impersonated,
-                session_id=sesion.id,
+                session_id=sesion.family_id,
                 family_id=sesion.family_id,
                 client_ip=cliente[0],
                 user_agent=cliente[1],
@@ -626,14 +632,14 @@ class SessionService:
         contexto: AuthContext[t.Any] = AuthContext(
             actor=Principal(
                 user_id=anterior.actor_user_id,
-                session_id=siguiente.id,
+                session_id=siguiente.family_id,
                 email=actor.email,
                 roles=resuelto.roles,
                 scopes=scopes_siguientes,
                 status=resuelto.status,
             ),
             subject=Principal(
-                user_id=anterior.subject_user_id, session_id=siguiente.id
+                user_id=anterior.subject_user_id, session_id=siguiente.family_id
             ),
             transport=transport,
             impersonation=impersonacion,
@@ -641,11 +647,8 @@ class SessionService:
 
         par = await self._emitir_par(contexto, siguiente, actor)
 
-        # La sesión anterior queda en la denylist: su access token todavía puede estar vigente
-        # hasta `access_ttl`, y sin esto seguiría sirviendo después de rotar.
-        await self._revocations.revoke(
-            anterior.id, until=ahora + self._config.tokens.access_ttl
-        )
+        # **Nada** va a la denylist: el `sid` del access token es el de la sesión, compartido
+        # por el par anterior y el nuevo. El access token anterior vale hasta vencer.
 
         from hexcore.darwin.domain.events import SessionRefreshedEvent
 
@@ -654,7 +657,7 @@ class SessionService:
                 actor_user_id=anterior.actor_user_id,
                 subject_user_id=anterior.subject_user_id,
                 impersonated=anterior.is_impersonated,
-                session_id=siguiente.id,
+                session_id=anterior.family_id,
                 previous_session_id=anterior.id,
                 family_id=anterior.family_id,
                 client_ip=cliente[0],
@@ -665,24 +668,31 @@ class SessionService:
 
     # ── Revocar ───────────────────────────────────────────────────────────────
     async def revoke(self, session_id: UUID, *, reason: str = "sign-out") -> None:
-        """Revoca una sesión: la fila y la denylist, en ese orden."""
+        """
+        Revoca una sesión entera: sus filas y la denylist, en ese orden.
+
+        Acepta el `session_id` estable o el id de cualquiera de sus filas.
+        """
         ahora = self._clock.now()
-        sesion = await self._sessions.get(session_id)
+        fila = await self._sessions.get(session_id)
+        if fila is None:
+            ids = await self._sessions.list_family_session_ids(session_id, limit=1)
+            fila = await self._sessions.get(ids[0]) if ids else None
+        familia = fila.family_id if fila is not None else session_id
 
-        await self._sessions.revoke(session_id, at=ahora, reason=reason)
-        # La denylist cubre el access token que todavía puede estar vigente. Sin ella, cerrar
-        # sesión no tiene efecto hasta que el access venza.
-        await self._revocations.revoke(
-            session_id, until=ahora + self._config.tokens.access_ttl
-        )
+        await self._cortar_familia(familia, at=ahora, reason=reason)
+        # Si nombraron una fila, su id también: es el `sid` de un access token emitido antes
+        # de que el `session_id` fuera estable, que seguiría vigente.
+        if familia != session_id:
+            await self._denegar(session_id, at=ahora)
 
-        if sesion is not None:
+        if fila is not None:
             await self._publicar(
                 SessionRevokedEvent(
-                    actor_user_id=sesion.actor_user_id,
-                    subject_user_id=sesion.subject_user_id,
-                    impersonated=sesion.is_impersonated,
-                    session_id=session_id,
+                    actor_user_id=fila.actor_user_id,
+                    subject_user_id=fila.subject_user_id,
+                    impersonated=fila.is_impersonated,
+                    session_id=familia,
                     reason=reason,
                 )
             )
@@ -691,9 +701,11 @@ class SessionService:
         """
         Revoca **todas** las sesiones del usuario, con un solo UPDATE sobre su generación.
 
-        Además revoca las filas y pone cada `sid` en la denylist: el contador de generación
+        Además revoca las filas y pone cada sesión en la denylist: el contador de generación
         cubre los tokens nuevos, pero un access token ya emitido lleva el `gen` viejo y seguiría
         pasando la capa 3 hasta que el cache de generación venza.
+
+        Devuelve cuántas sesiones revocó (no cuántas filas).
         """
         ahora = self._clock.now()
         activas = await self._sessions.list_active_for_user(user_id)
@@ -708,11 +720,9 @@ class SessionService:
         if self._generations is not None:
             await self._generations.invalidate_cache(user_id)
 
-        for sesion in activas:
-            await self._sessions.revoke(sesion.id, at=ahora, reason=reason)
-            await self._revocations.revoke(
-                sesion.id, until=ahora + self._config.tokens.access_ttl
-            )
+        familias = {sesion.family_id for sesion in activas}
+        for familia in familias:
+            await self._cortar_familia(familia, at=ahora, reason=reason)
 
         from hexcore.darwin.domain.events import AllSessionsRevokedEvent
 
@@ -721,10 +731,25 @@ class SessionService:
                 actor_user_id=user_id,
                 subject_user_id=user_id,
                 reason=reason,
-                revoked_count=len(activas),
+                revoked_count=len(familias),
             )
         )
-        return len(activas)
+        return len(familias)
+
+    async def _cortar_familia(
+        self, family_id: UUID, *, at: datetime, reason: str
+    ) -> int:
+        """Revoca las filas de la sesión y deniega sus access tokens en vuelo."""
+        revocadas = await self._sessions.revoke_family(family_id, at=at, reason=reason)
+        await self._denegar(family_id, at=at)
+        return revocadas
+
+    async def _denegar(self, session_id: UUID, *, at: datetime) -> None:
+        # La denylist cubre el access token que todavía puede estar vigente. Sin ella, cerrar
+        # sesión no tiene efecto hasta que el access venza.
+        await self._revocations.revoke(
+            session_id, until=at + self._config.tokens.access_ttl
+        )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
     async def _publicar(self, evento: t.Any) -> None:

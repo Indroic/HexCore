@@ -234,6 +234,23 @@ class SqlAlchemySessionRepository(_BaseIdentityRepository, AbstractSessionReposi
             )
             return list(resultado.scalars().all())
 
+    async def get_live_in_family(
+        self, family_id: UUID, *, at: datetime
+    ) -> IdentitySession | None:
+        async with self._session_scope() as session:
+            resultado = await session.execute(
+                select(self._model)
+                .where(
+                    self._model.family_id == family_id,
+                    self._model.revoked_at.is_(None),
+                    self._model.consumed_at.is_(None),
+                    self._model.expires_at > at,
+                )
+                .limit(1)
+            )
+            fila = resultado.scalar_one_or_none()
+            return _a_sesion(fila) if fila is not None else None
+
     async def revoke_family(
         self, family_id: UUID, *, at: datetime, reason: str
     ) -> int:

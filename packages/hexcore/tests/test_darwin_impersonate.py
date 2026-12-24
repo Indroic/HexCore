@@ -36,6 +36,7 @@ pytest.importorskip("argon2")
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from hexcore.darwin import (  # noqa: E402
+    TokenRevokedError,
     AuthContext,
     FixedClock,
     IdentityConfig,
@@ -653,6 +654,35 @@ class TestStop:
 
         fila = await contenedor.sessions_repository().get(resultado.session.id)
         assert fila is not None and fila.revoked_at is not None
+
+    @pytest.mark.anyio
+    async def test_terminar_tras_autenticar_revoca_la_familia(self, contenedor, servicio, sink):
+        """El contexto de un token trae el id estable, que no es el de ninguna fila."""
+        operador = await _usuario(contenedor, OPERADOR)
+        cliente = await _usuario(contenedor, CLIENTE)
+        resultado = await servicio.start(
+            context=_contexto(operador, scopes=(IMPERSONATE_SCOPE,)),
+            subject_id=cliente.id,
+            reason="ticket #1",
+            transport="bearer",
+        )
+        sesiones = contenedor.session_service()
+        contexto = await sesiones.authenticate(
+            resultado.tokens.access_token, transport="bearer"
+        )
+        estable = resultado.session.family_id
+        assert contexto.actor.session_id == estable
+        assert sink.registros[-1]["metadata"]["session_id"] == str(estable)
+
+        info = await servicio.describe(contexto)
+        assert info.reason == "ticket #1", "sale de la fila viva de la familia"
+
+        await servicio.stop(context=contexto)
+
+        fila = await contenedor.sessions_repository().get(resultado.session.id)
+        assert fila is not None and fila.revoked_at is not None
+        with pytest.raises(TokenRevokedError):
+            await sesiones.authenticate(resultado.tokens.access_token, transport="bearer")
 
     @pytest.mark.anyio
     async def test_terminar_una_sesion_normal_es_un_409(self, contenedor, servicio):

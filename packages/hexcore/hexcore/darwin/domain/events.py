@@ -129,8 +129,9 @@ class SessionRefreshedEvent(_IdentityEventFields):
     """
     Se rotó el refresh token.
 
-    `previous_session_id` porque la rotación crea una fila nueva en la misma familia: sin el
-    anterior no se puede reconstruir el linaje al investigar un reuso.
+    `session_id` es el de la sesión y no cambia. `previous_session_id` es el id de la **fila**
+    que se reemplazó: la rotación crea una nueva en la misma familia, y sin el anterior no se
+    puede reconstruir el linaje al investigar un reuso.
     """
 
     session_id: UUID

@@ -128,8 +128,8 @@ nada:
 
 ### CSRF y rotación de la sesión
 
-El refresh rota la sesión, y el token CSRF es `HMAC(sid)`: **cambia en cada refresh**. El cliente
-lo maneja así, sin configurar nada:
+El token CSRF es `HMAC(session_id)`, y el `session_id` no cambia al refrescar. Contra un servidor
+anterior a eso cambia en cada refresh, y el cliente maneja los dos casos sin configurar nada:
 
 - **Tras un refresh, la petición reintentada se vuelve a firmar con el token vigente.** Un 401
   refrescable hace refresh y reenvía; el reenvío lee otra vez el token del transporte, que el

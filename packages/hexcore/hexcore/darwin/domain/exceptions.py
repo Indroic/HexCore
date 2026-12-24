@@ -171,8 +171,9 @@ class ImpersonationNotPermittedError(AuthorizationError):
 CSRF_CODE_INVALID = "CsrfTokenInvalid"
 
 #: `code` de un rechazo de CSRF cuyo token **sí** fue válido, pero de una sesión anterior de la
-#: misma familia de rotación: el cliente firmó antes de que un refresh rotara el `sid`. Es el
-#: caso que se arregla pidiendo el token vigente (`GET /auth/csrf`) y reintentando.
+#: misma familia de rotación: se derivó del id de una fila, que es lo que obtuvo un cliente
+#: antes de que el `session_id` fuera estable. Se arregla pidiendo el token vigente
+#: (`GET /auth/csrf`) y reintentando.
 CSRF_CODE_PREVIOUS_SESSION = "CsrfTokenFromPreviousSession"
 
 

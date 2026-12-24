@@ -576,21 +576,33 @@ def build_identity_router(
         """
         from hexcore.darwin.application.container import get_identity_container
 
-        repo = get_identity_container().sessions_repository()
-        vivas = await repo.list_active_for_user(t.cast(t.Any, auth.subject_id))
+        contenedor = get_identity_container()
+        filas = await contenedor.sessions_repository().list_active_for_user(
+            t.cast(t.Any, auth.subject_id)
+        )
+        # Cada refresh deja una fila consumida: se muestra una entrada por sesión, con los
+        # datos de su fila viva y la fecha del sign-in.
+        ahora = contenedor.clock().now()
+        creadas: dict[t.Any, t.Any] = {}
+        for fila in filas:
+            creadas[fila.family_id] = min(
+                fila.created_at, creadas.get(fila.family_id, fila.created_at)
+            )
+        actual = getattr(auth.actor, "session_id", None)
         return [
             SessionInfo(
-                session_id=str(s.id),
+                session_id=str(s.family_id),
                 transport=s.transport,
-                created_at=s.created_at.isoformat(),
+                created_at=creadas[s.family_id].isoformat(),
                 expires_at=s.expires_at.isoformat(),
                 ip_address=s.ip_address,
                 user_agent=s.user_agent,
                 last_seen_at=s.last_seen_at.isoformat() if s.last_seen_at else None,
                 impersonated=s.is_impersonated,
-                current=s.id == getattr(auth.actor, "session_id", None),
+                current=actual in (s.family_id, s.id),
             )
-            for s in vivas
+            for s in filas
+            if s.is_live_at(ahora)
         ]
 
     return router

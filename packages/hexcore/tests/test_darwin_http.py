@@ -21,6 +21,7 @@ import asyncio
 import base64
 import json
 from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 
@@ -1056,6 +1057,44 @@ def test_sessions_no_expone_el_hash_del_token(client, contenedor):
     assert sesiones[0]["current"] is True
 
 
+def test_sessions_lista_una_sola_por_sign_in_con_el_id_del_token(client, contenedor):
+    """Cada refresh deja una fila consumida; la pantalla lista sesiones, no filas."""
+    _alta(client)
+    sid = _sign_in_cookie(client).json()["session_id"]
+    creada = client.get("/auth/sessions").json()[0]["created_at"]
+    for _ in range(2):
+        assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
+
+    sesiones = client.get("/auth/sessions").json()
+
+    assert [(s["session_id"], s["current"]) for s in sesiones] == [(sid, True)]
+    assert sesiones[0]["created_at"] == creada, "es la del sign-in, no la de la rotación"
+
+
+def test_sign_out_tras_un_refresh_cierra_todos_los_tokens_de_la_sesion(client, contenedor):
+    _alta(client)
+    primero = _sign_in_bearer(client).json()
+    r = client.post(
+        "/auth/refresh",
+        headers={TRANSPORT_HEADER: "bearer", "X-Refresh-Token": primero["refresh_token"]},
+    )
+    segundo = r.json()
+    assert segundo["session_id"] == primero["session_id"]
+
+    def _bearer(par):
+        return {TRANSPORT_HEADER: "bearer", "Authorization": f"Bearer {par['access_token']}"}
+
+    assert client.post("/auth/sign-out", headers=_bearer(segundo)).status_code == 200
+
+    for par in (primero, segundo):
+        assert client.get("/auth/me", headers=_bearer(par)).status_code == 401
+    r = client.post(
+        "/auth/refresh",
+        headers={TRANSPORT_HEADER: "bearer", "X-Refresh-Token": segundo["refresh_token"]},
+    )
+    assert r.status_code == 401
+
+
 def test_el_refresh_sin_token_da_401(client, contenedor):
     r = client.post("/auth/refresh", headers={TRANSPORT_HEADER: "bearer"})
 
@@ -1115,10 +1154,10 @@ def test_una_app_sin_el_feature_no_resuelve_credenciales(contenedor):
 
 # ── 2c. CSRF y rotación de sesión (HC-01) ─────────────────────────────────────
 #
-# El refresh rota la sesión: crea una con `sid` nuevo, y el token anti-CSRF es `HMAC(sid)`. Una
-# petición firmada **antes** del refresh llega con el token de la sesión anterior y se rechaza
-# con 403. Es un caso distinto de un token inventado, y el cliente lo resuelve pidiendo el token
-# vigente: por eso el 403 lleva un `code` que los distingue.
+# El token anti-CSRF es `HMAC(session_id)` y el `session_id` no cambia al refrescar, así que una
+# petición firmada antes del refresh sigue pasando. Queda un caso de «token anterior»: el
+# derivado del id de una **fila** de la familia, que es lo que tiene en la mano un cliente que
+# obtuvo su token antes de que el `session_id` fuera estable. Para él sigue el `code` propio.
 CODIGO_SESION_ANTERIOR = "CsrfTokenFromPreviousSession"
 CODIGO_INVALIDO = "CsrfTokenInvalid"
 
@@ -1131,43 +1170,41 @@ def _escribir(client: TestClient, token: str | None):
     return client.post("/auth/sign-out", headers=headers)
 
 
-def test_el_refresh_entrega_siempre_el_token_csrf_de_la_sesion_nueva(client, contenedor):
+def _csrf_de_una_fila(contenedor, session_id: str) -> str:
+    """El token anti-CSRF derivado del id de la primera fila de la familia."""
+    filas = asyncio.run(
+        contenedor.sessions_repository().list_family_session_ids(UUID(session_id))
+    )
+    return derive_csrf_token(str(filas[-1]), CLAVE)
+
+
+def test_el_csrf_no_cambia_al_refrescar(client, contenedor):
     _alta(client)
-    anterior = _sign_in_cookie(client).headers[CSRF_HEADER]
+    entrada = _sign_in_cookie(client)
+    anterior = entrada.headers[CSRF_HEADER]
 
     r = client.post("/auth/refresh", headers=_csrf_headers(client))
 
     assert r.status_code == 200, r.text
-    sid_nuevo = r.json()["session_id"]
-    assert r.headers[CSRF_HEADER] == derive_csrf_token(sid_nuevo, CLAVE)
-    assert r.headers[CSRF_HEADER] != anterior
-
-
-def test_un_token_de_una_sesion_anterior_de_la_familia_tiene_su_propio_code(client, contenedor):
-    _alta(client)
-    anterior = _sign_in_cookie(client).headers[CSRF_HEADER]
-    r = client.post("/auth/refresh", headers=_csrf_headers(client))
-    assert r.status_code == 200, r.text
-
+    assert r.json()["session_id"] == entrada.json()["session_id"]
+    assert r.headers[CSRF_HEADER] == anterior
     r = _escribir(client, anterior)
+    assert r.status_code == 200, r.text
+
+
+def test_un_token_derivado_de_una_fila_de_la_familia_tiene_su_propio_code(client, contenedor):
+    _alta(client)
+    sid = _sign_in_cookie(client).json()["session_id"]
+    de_la_fila = _csrf_de_una_fila(contenedor, sid)
+    assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
+
+    r = _escribir(client, de_la_fila)
 
     assert r.status_code == 403
     cuerpo = r.json()
     assert cuerpo["error"] == "CsrfValidationError"
     assert cuerpo["code"] == CODIGO_SESION_ANTERIOR
     assert "sesión anterior" in cuerpo["detail"]
-
-
-def test_tambien_se_reconoce_un_token_de_dos_rotaciones_atras(client, contenedor):
-    _alta(client)
-    primero = _sign_in_cookie(client).headers[CSRF_HEADER]
-    assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
-    assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
-
-    r = _escribir(client, primero)
-
-    assert r.status_code == 403
-    assert r.json()["code"] == CODIGO_SESION_ANTERIOR
 
 
 def test_un_token_inventado_tiene_el_code_generico(client, contenedor):
@@ -1253,7 +1290,8 @@ def test_un_origen_ajeno_se_rechaza_sin_code(client, contenedor):
 def test_un_repositorio_sin_listado_de_familia_cae_al_code_generico(client, contenedor):
     """Un backend propio que no implementa el puerto nuevo no pierde el 403, sólo el `code`."""
     _alta(client)
-    anterior = _sign_in_cookie(client).headers[CSRF_HEADER]
+    sid = _sign_in_cookie(client).json()["session_id"]
+    anterior = _csrf_de_una_fila(contenedor, sid)
     assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
 
     from hexcore.darwin.domain.ports import AbstractSessionRepository
@@ -1273,7 +1311,8 @@ def test_un_repositorio_sin_listado_de_familia_cae_al_code_generico(client, cont
 def test_si_la_clasificacion_falla_el_rechazo_sigue_siendo_un_403(client, contenedor):
     """La lectura de la base es accesoria: si revienta nunca se convierte en un 500."""
     _alta(client)
-    anterior = _sign_in_cookie(client).headers[CSRF_HEADER]
+    sid = _sign_in_cookie(client).json()["session_id"]
+    anterior = _csrf_de_una_fila(contenedor, sid)
     assert client.post("/auth/refresh", headers=_csrf_headers(client)).status_code == 200
 
     repo = contenedor.sessions_repository()

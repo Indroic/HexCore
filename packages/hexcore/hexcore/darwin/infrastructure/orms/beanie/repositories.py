@@ -258,6 +258,17 @@ class BeanieSessionRepository(_BaseBeanieRepository, AbstractSessionRepository):
         )
         return [doc.entity_id for doc in docs]
 
+    async def get_live_in_family(
+        self, family_id: UUID, *, at: datetime
+    ) -> IdentitySession | None:
+        doc = await self._doc.find_one(
+            self._doc.family_id == family_id,
+            self._doc.revoked_at == None,  # noqa: E711
+            self._doc.consumed_at == None,  # noqa: E711
+            self._doc.expires_at > at,
+        )
+        return _a_sesion(doc) if doc is not None else None
+
     async def revoke_family(
         self, family_id: UUID, *, at: datetime, reason: str
     ) -> int:

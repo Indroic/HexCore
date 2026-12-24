@@ -497,11 +497,10 @@ async def test_un_principal_de_sistema_no_se_revalida(contenedor):
 
 
 @pytest.mark.anyio
-async def test_el_restaurador_rechaza_una_sesion_ya_rotada(contenedor):
+async def test_el_restaurador_acepta_una_sesion_que_roto(contenedor):
     """
-    `consumed_at` cuenta como no viva, y acá no es un error sino lo esperable: toda rotación
-    de refresh consume la fila anterior. Se rechaza igual porque esa sesión ya no es la
-    vigente; quien necesite sobrevivir a una rotación lleva el dato en el propio comando.
+    Un refresh entre el encolado y la ejecución no termina la sesión: consume su fila y deja
+    otra viva en la misma familia.
     """
     usuario, sesion, par = await _usuario_con_sesion(contenedor)
     contexto = AuthContext(
@@ -514,9 +513,8 @@ async def test_el_restaurador_rechaza_una_sesion_ya_rotada(contenedor):
 
     await contenedor.session_service().refresh(par.refresh_token, transport="cookie")
 
-    with pytest.raises(WorkerContextIntegrityError, match="ya no está viva"):
-        async with contenedor.envelope_restorer().restore(sellado, comando):
-            pass  # pragma: no cover
+    async with contenedor.envelope_restorer().restore(sellado, comando):
+        assert current_auth() is not None
 
 
 # ── 3. El cableado y el circuito completo ─────────────────────────────────────

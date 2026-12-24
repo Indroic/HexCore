@@ -228,6 +228,6 @@ async def registrar_uso(resultado: t.Any) -> None:
         action="magic_link.consumed",
         actor_id=resultado.user.id,
         subject_id=resultado.user.id,
-        metadata={"session_id": str(resultado.session.id)},
+        metadata={"session_id": str(resultado.session.family_id)},
     )
     return None

@@ -164,7 +164,7 @@ async def test_el_token_emitido_verifica_y_trae_el_sid_de_la_sesion(contenedor):
         resultado.tokens.access_token, transport="cookie"
     )
 
-    assert claims.sid == resultado.session.id
+    assert claims.sid == resultado.session.family_id
     assert claims.act == claims.sub, "sin impersonación, actor y subject coinciden"
 
 
