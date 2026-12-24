@@ -44,6 +44,7 @@ from hexcore.darwin import (  # noqa: E402
     StaticKeyStore,
     SystemPrincipal,
     TokenConfig,
+    TokenRevokedError,
     WorkerContextIntegrityError,
     auth_scope,
     configure_identity,
@@ -497,11 +498,10 @@ async def test_un_principal_de_sistema_no_se_revalida(contenedor):
 
 
 @pytest.mark.anyio
-async def test_el_restaurador_rechaza_una_sesion_ya_rotada(contenedor):
+async def test_el_restaurador_acepta_una_sesion_que_roto(contenedor):
     """
-    `consumed_at` cuenta como no viva, y acá no es un error sino lo esperable: toda rotación
-    de refresh consume la fila anterior. Se rechaza igual porque esa sesión ya no es la
-    vigente; quien necesite sobrevivir a una rotación lleva el dato en el propio comando.
+    Un refresh entre el encolado y la ejecución no termina la sesión: consume su fila y deja
+    otra viva en la misma familia.
     """
     usuario, sesion, par = await _usuario_con_sesion(contenedor)
     contexto = AuthContext(
@@ -514,9 +514,60 @@ async def test_el_restaurador_rechaza_una_sesion_ya_rotada(contenedor):
 
     await contenedor.session_service().refresh(par.refresh_token, transport="cookie")
 
+    async with contenedor.envelope_restorer().restore(sellado, comando):
+        assert current_auth() is not None
+
+
+# ── 2b. Con el id estable, que es el que llevan los sobres ────────────────────
+def _sellar_con_el_id_estable(contenedor, usuario, par, comando):
+    principal = Principal(user_id=usuario.id, session_id=par.session_id)
+    contexto = AuthContext(actor=principal, subject=principal, transport="cookie")
+    return contenedor.envelope_codec().seal(contexto, comando)
+
+
+async def _se_rechaza(contenedor, sellado, comando) -> None:
     with pytest.raises(WorkerContextIntegrityError, match="ya no está viva"):
         async with contenedor.envelope_restorer().restore(sellado, comando):
             pass  # pragma: no cover
+
+
+@pytest.mark.anyio
+async def test_una_sesion_vencida_se_rechaza_por_su_id_estable(contenedor, reloj):
+    usuario, sesion, par = await _usuario_con_sesion(contenedor)
+    assert par.session_id == sesion.family_id
+    reloj.advance(seconds=int((sesion.expires_at - reloj.now()).total_seconds()) + 1)
+    comando = CobrarFactura(factura_id="f-1")
+    sellado = _sellar_con_el_id_estable(contenedor, usuario, par, comando)
+
+    await _se_rechaza(contenedor, sellado, comando)
+
+
+@pytest.mark.anyio
+async def test_revocar_tras_rotar_rechaza_el_sobre_del_id_estable(contenedor):
+    usuario, _, par = await _usuario_con_sesion(contenedor)
+    comando = CobrarFactura(factura_id="f-1")
+    sellado = _sellar_con_el_id_estable(contenedor, usuario, par, comando)
+    sesiones = contenedor.session_service()
+
+    await sesiones.refresh(par.refresh_token, transport="cookie")
+    await sesiones.revoke(par.session_id, reason="logout")
+
+    await _se_rechaza(contenedor, sellado, comando)
+
+
+@pytest.mark.anyio
+async def test_un_reuso_rechaza_el_sobre_del_id_estable(contenedor, reloj):
+    usuario, _, par = await _usuario_con_sesion(contenedor)
+    comando = CobrarFactura(factura_id="f-1")
+    sellado = _sellar_con_el_id_estable(contenedor, usuario, par, comando)
+    sesiones = contenedor.session_service()
+    await sesiones.refresh(par.refresh_token, transport="cookie")
+    reloj.advance(seconds=11)
+
+    with pytest.raises(TokenRevokedError):
+        await sesiones.refresh(par.refresh_token, transport="cookie")
+
+    await _se_rechaza(contenedor, sellado, comando)
 
 
 # ── 3. El cableado y el circuito completo ─────────────────────────────────────

@@ -185,27 +185,62 @@ class AbstractSessionRepository(abc.ABC):
 
     @abc.abstractmethod
     async def revoke(self, session_id: UUID, *, at: datetime, reason: str) -> None:
+        """
+        Marca revocada la fila `session_id`, o **todas las de la familia** si `session_id` es
+        un `family_id` —el `session_id` que ven los consumidores—.
+
+        Un repositorio propio tiene que aceptar los dos: comparando sólo contra el id de fila,
+        cerrar una sesión por su `session_id` no haría nada y no avisaría. No toca la
+        denylist: para cortar además los access tokens en vuelo está `SessionService.revoke`.
+        """
         raise NotImplementedError
 
     async def list_family_session_ids(
         self, family_id: UUID, *, limit: int = 100
     ) -> "list[UUID]":
         """
-        Los `id` de las sesiones de una familia de rotación, las **más recientes primero**, con
-        tope de `limit`.
+        Los `id` de las filas de una familia de rotación, las **más recientes primero**, con
+        tope de `limit`. Incluye revocadas y consumidas.
 
-        Sólo lo usa `CsrfMiddleware` para clasificar un rechazo de CSRF: reconocer que el token
-        que llegó era de una sesión anterior de la familia (el cliente firmó antes de que un
-        refresh rotara el `sid`). Incluye revocadas y consumidas: justamente las anteriores lo
-        están.
+        Lo usan `CsrfMiddleware`, para clasificar un rechazo de CSRF, `SessionService.revoke`,
+        para saber de quién es la familia que se le nombra, y la implementación por defecto de
+        `get_live_in_family`.
 
         **No es abstracto a propósito**: es un puerto agregado después, y volverlo abstracto
         rompería a todo repositorio propio ya escrito. La implementación por defecto devuelve
-        `[]`, y entonces el rechazo se clasifica siempre como token inválido: el comportamiento
-        (403) no cambia, sólo se pierde el `code` más específico.
+        `[]`. Un repositorio propio **tiene que** implementar éste o `get_live_in_family`: sin
+        ninguno de los dos no hay forma de saber si una sesión sigue viva, y el sobre de las
+        colas rechaza.
         """
         del family_id, limit
         return []
+
+    async def get_live_in_family(
+        self, family_id: UUID, *, at: datetime
+    ) -> "IdentitySession | None":
+        """
+        La fila viva de una familia en `at` —ni revocada, ni consumida, ni vencida—, o `None`.
+
+        **Una familia con alguna fila revocada está terminada**, aunque le quede otra sin
+        revocar: es lo que deja una revocación que coincide con una rotación.
+
+        El `family_id` es el `session_id` que ven los consumidores: esto responde "¿sigue viva
+        la sesión?". La implementación por defecto recorre `list_family_session_ids`; los
+        backends incluidos lo resuelven con una sola consulta.
+        """
+        viva: "IdentitySession | None" = None
+        for fila_id in await self.list_family_session_ids(family_id):
+            fila = await self.get(fila_id)
+            if fila is None:
+                continue
+            if fila.revoked_at is not None:
+                return None
+            if viva is not None:
+                # Ya se miró la anterior a la viva, que es la que la revocación alcanza.
+                break
+            if fila.is_live_at(at):
+                viva = fila
+        return viva
 
     @abc.abstractmethod
     async def revoke_family(self, family_id: UUID, *, at: datetime, reason: str) -> int:

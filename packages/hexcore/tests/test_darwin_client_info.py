@@ -370,7 +370,9 @@ class TestEventosDeSignIn:
         )
         sesion_id = captura.unico(SessionCreatedEvent).session_id
 
-        sesion = asyncio.run(contenedor.sessions_repository().get(sesion_id))
+        sesion = asyncio.run(
+            contenedor.sessions_repository().get_live_in_family(sesion_id, at=AHORA)
+        )
         assert respuesta.status_code == 200
         assert (sesion.ip_address, sesion.user_agent) == ("198.51.100.7", NAVEGADOR)
 
@@ -389,7 +391,9 @@ class TestRefresh:
         app, contenedor = app_factory()
         refresh = self._entrar(app, contenedor)
         inicial = asyncio.run(
-            contenedor.sessions_repository().get(captura.unico(SessionCreatedEvent).session_id)
+            contenedor.sessions_repository().get_live_in_family(
+                captura.unico(SessionCreatedEvent).session_id, at=AHORA
+            )
         )
         assert inicial.last_seen_at == AHORA
 
@@ -398,7 +402,9 @@ class TestRefresh:
 
         assert respuesta.status_code == 200, respuesta.text
         rotada = asyncio.run(
-            contenedor.sessions_repository().get(captura.unico(SessionRefreshedEvent).session_id)
+            contenedor.sessions_repository().get_live_in_family(
+                captura.unico(SessionRefreshedEvent).session_id, at=reloj.now()
+            )
         )
         # La fila de origen: el navegador del sign-in, no el del refresh.
         assert rotada.user_agent == NAVEGADOR

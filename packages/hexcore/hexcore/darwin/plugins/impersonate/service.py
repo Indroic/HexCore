@@ -177,7 +177,7 @@ class ImpersonationService:
             subject_id=sujeto.id,
             metadata={
                 "reason": reason.strip(),
-                "session_id": str(sesion.id),
+                "session_id": str(sesion.family_id),
                 "operator_session_id": str(_session_id_de(context)),
                 "expires_at": (
                     sesion.impersonation_expires_at.isoformat()
@@ -196,7 +196,7 @@ class ImpersonationService:
                 actor_user_id=actor.id,
                 subject_user_id=sujeto.id,
                 impersonated=True,
-                session_id=sesion.id,
+                session_id=sesion.family_id,
                 granted_by=actor.id,
                 reason=reason.strip(),
                 expires_at=vence.isoformat() if vence else "",
@@ -291,7 +291,9 @@ class ImpersonationService:
 
         sid = _session_id_de(context)
         if sid is not None:
-            fila = await self._sessions_repository.get(sid)
+            fila = await self._sessions_repository.get_live_in_family(
+                sid, at=self._clock.now()
+            )
             if fila is not None:
                 # La fila es la fuente de verdad: el token sólo dice *que* hay impersonación.
                 reason = fila.impersonation_reason or reason

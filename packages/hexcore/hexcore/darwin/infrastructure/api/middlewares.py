@@ -233,9 +233,8 @@ class CsrfMiddleware(BaseHTTPMiddleware):
                 request, contenedor
             ):
                 exc = CsrfValidationError(
-                    "El token anti-CSRF del header es de una sesión anterior: el refresh "
-                    "rotó la sesión después de que el cliente lo obtuvo. Pedí el vigente con "
-                    "`GET /auth/csrf` y repetí la petición.",
+                    "El token anti-CSRF del header es de una sesión anterior de la misma "
+                    "familia. Pedí el vigente con `GET /auth/csrf` y repetí la petición.",
                     code=CSRF_CODE_PREVIOUS_SESSION,
                 )
             content: dict[str, t.Any] = {"detail": str(exc), "error": type(exc).__name__}

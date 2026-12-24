@@ -389,22 +389,27 @@ class AuthEnvelopeRestorer(AbstractEnvelopeRestorer):
         if not isinstance(actor, Principal) or actor.session_id is None:
             return
 
-        sesion = await self._sessions.get(actor.session_id)
-        if sesion is None:
+        # El `session_id` es el de la familia, así que un refresh entre el encolado y la
+        # ejecución no invalida el mensaje: la rotación deja otra fila viva.
+        ahora = self._clock.now()
+        if await self._sessions.get_live_in_family(actor.session_id, at=ahora):
+            return
+
+        # Sin fila viva con ese id: o la sesión terminó, o el sobre trae el id de una fila
+        # (sellado antes de que el `session_id` fuera estable).
+        fila = await self._sessions.get(actor.session_id)
+        if fila is not None:
+            if await self._sessions.get_live_in_family(fila.family_id, at=ahora):
+                return
+        elif not await self._sessions.list_family_session_ids(actor.session_id, limit=1):
             raise WorkerContextIntegrityError(
-                f"El sobre nombra la sesión {actor.session_id} y esa fila no existe."
+                f"El sobre nombra la sesión {actor.session_id} y no existe."
             )
 
-        # `consumed_at` cuenta como no viva, y en este camino es lo esperable y no un error:
-        # toda rotación de refresh consume la fila anterior, así que un mensaje encolado
-        # antes de un refresh trae un `sid` ya consumido. Se rechaza igual —esa sesión ya no
-        # es la vigente— y quien necesite sobrevivir a una rotación tiene que llevar el
-        # dato que le haga falta en el propio comando.
-        if not sesion.is_live_at(self._clock.now()):
-            raise WorkerContextIntegrityError(
-                f"La sesión {actor.session_id} ya no está viva: fue revocada, rotada o "
-                f"venció entre el encolado y la ejecución."
-            )
+        raise WorkerContextIntegrityError(
+            f"La sesión {actor.session_id} ya no está viva: fue revocada o venció entre "
+            f"el encolado y la ejecución."
+        )
 
 
 class _ContainerAuthRestorer(AbstractEnvelopeRestorer):

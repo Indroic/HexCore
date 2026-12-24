@@ -83,6 +83,13 @@ it** — only signature, `exp`, audience and transport.
 The refresh token **does** hit the database: it rotates the session atomically and detects
 reuse. A stolen refresh token revokes the entire family on the first attempt.
 
+**`session_id` is stable**: `Principal.session_id` is the rotation family (`family_id`) and does not
+change on refresh, so it is safe to key state on it. Repository `get()` looks up *rows*; to resolve
+a `session_id` use `get_live_in_family(session_id, at=now)`. Custom session repositories must
+implement it or `list_family_session_ids`, and their `revoke()` must accept a row id **or** a
+`session_id`. Upgrade workers first and replace the API in one step: an old instance cannot revoke
+a session named by a new token.
+
 The denylist fails **closed** (`on_cache_error="deny"`), the opposite of the framework's
 `rate_limit` and deliberately so: a downed cache cannot become "everybody gets in".
 

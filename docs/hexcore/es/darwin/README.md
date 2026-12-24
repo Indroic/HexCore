@@ -93,6 +93,48 @@ robado revoca la familia entera en el primer intento.
 La denylist falla **cerrando** (`on_cache_error="deny"`), al revés que el `rate_limit` del
 framework y a propósito: un cache caído no puede convertirse en "todo el mundo pasa".
 
+### El `session_id` es estable
+
+Una sesión es la misma desde el sign-in hasta que termina. `Principal.session_id`, el `sid` del
+access token, `TokenPair.session_id`, `GET /auth/sessions` y el `session_id` de los eventos de
+sesión son la **familia** de rotación (`IdentitySession.family_id`), así que podés atarle estado.
+
+El refresh sigue rotando la **fila** (`IdentitySession.id`) y el refresh token, que es de lo que
+depende la detección de reuso. Al actualizar cambian tres cosas:
+
+- **El access token anterior vale hasta vencer** (`access_ttl`): comparte el `sid` con el nuevo,
+  así que rotar ya no lo pone en la denylist. El sign-out, la detección de reuso y
+  `revoke_all_for` deniegan la sesión y cortan todos sus access tokens.
+- **`sessions_repository().get(session_id)` devuelve `None`**: `get` busca filas. Usá
+  `get_live_in_family(session_id, at=ahora)`. `SessionService.revoke` acepta cualquiera de los dos.
+- **Los backends propios** tienen que implementar `get_live_in_family` o
+  `list_family_session_ids` (la implementación por defecto de la primera usa la segunda). Sin
+  ninguna, los mensajes encolados se rechazan.
+
+`SessionRefreshedEvent.previous_session_id` sigue siendo el id de la fila reemplazada.
+
+`AbstractSessionRepository.revoke` acepta un id de fila o un `session_id`, y un backend propio
+tiene que hacer las dos cosas: comparando sólo el id de fila, cerrar una sesión por su `session_id`
+no haría nada y no avisaría. Una familia con alguna fila revocada está terminada. El repositorio no
+toca la denylist: para cortar además los access tokens en vuelo está `SessionService.revoke`.
+
+#### Orden de actualización
+
+El código viejo y el nuevo no entienden lo mismo por `sid`, así que **no los corras a la vez**:
+
+1. **Primero los workers.** Un worker nuevo acepta los sobres de una API vieja; un worker viejo
+   rechaza todos los sobres sellados por una nueva.
+2. **Después reemplazá la API de una vez** (pará las instancias viejas y arrancá las nuevas).
+
+Mientras haya instancias de API viejas y nuevas sobre la misma base, un **sign-out atendido por una
+vieja con un token emitido por una nueva no revoca la sesión**: deniega el id durante `access_ttl`
+y el refresh token sigue funcionando, así que la sesión revive. `sign-out-everywhere` sí funciona en
+las instancias viejas. Si no podés evitar un despliegue gradual, mandá `sign-out` sólo a las nuevas.
+
+**Volver atrás** tiene el mismo efecto para los access tokens emitidos por el código nuevo, durante
+`access_ttl`; pasado ese tiempo todos los tokens en uso los emitió el viejo. Un sign-out hecho en
+esa ventana hay que repetirlo, o usar `sign-out-everywhere`.
+
 ### El algoritmo va pineado, nunca el `alg` del token
 
 `joserfc` sobre `pyjwt` justamente porque su API **obliga** a pasar la lista de algoritmos
@@ -142,13 +184,13 @@ se manda.
 
 #### CSRF y rotación
 
-El refresh **rota la sesión**: crea una con `sid` nuevo, y el token anti-CSRF es
-`HMAC(secreto, sid)`. Por lo tanto **cambia en cada refresh**. Una petición firmada *antes* del
-refresh —un reintento tras un 401, o una escritura que salió justo antes de que otra pestaña
-refrescara— llega con el token de la sesión anterior y se rechaza con 403, aunque el usuario no
-haya hecho nada mal.
+El token anti-CSRF es `HMAC(secreto, session_id)`, y el `session_id` no cambia al refrescar, así
+que **el token tampoco**: una petición firmada antes de un refresh sigue pasando.
 
-- **`POST /auth/refresh` siempre entrega el token nuevo** en la cabecera `X-CSRF-Token` (y en la
+El único rechazo con `code` propio es el de un token derivado del id de una **fila** de la sesión,
+que es el que obtuvo un cliente antes de actualizar a un `session_id` estable.
+
+- **`POST /auth/refresh` siempre entrega el token** en la cabecera `X-CSRF-Token` (y en la
   cookie de CSRF), igual que `sign-in`. Es lo que permite a un cliente que no lee la cookie
   firmar con el vigente sin pedirlo aparte.
 - **El 403 dice qué pasó.** El cuerpo conserva `error: "CsrfValidationError"` y agrega `code`:

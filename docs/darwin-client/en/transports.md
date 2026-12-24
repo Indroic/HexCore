@@ -126,8 +126,9 @@ the reads keep working. The transport covers it without any configuration:
 
 ### CSRF and session rotation
 
-The refresh rotates the session, and the CSRF token is `HMAC(sid)`: it **changes on every
-refresh**. The client handles it like this, with no configuration:
+The CSRF token is `HMAC(session_id)`, and the `session_id` does not change on refresh. Against a
+server older than that, it changes on every refresh, and the client handles both, with no
+configuration:
 
 - **After a refresh, the retried request is signed again with the current token.** A refreshable
   401 refreshes and resends; the resend reads the token from the transport again, which the refresh

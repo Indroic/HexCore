@@ -13,8 +13,7 @@ Los flujos adversariales que se fijan, cada uno por un motivo concreto:
   revés le confirma al atacante que el mail existe y que acertó la contraseña.
 - **Reuso de refresh**: rotar dos veces con el mismo token revoca la familia entera.
 - **Fijación de sesión**: el token cambia en el cambio de contraseña.
-- **La sesión anterior muere al rotar**: sin eso, su access token sigue sirviendo hasta que
-  venza.
+- **Rotar no cambia el `session_id`**: el access token anterior vale hasta vencer.
 """
 from __future__ import annotations
 
@@ -135,7 +134,7 @@ async def test_sign_up_verify_sign_in_refresh_sign_out(identidad, sesiones, cont
     )
     assert entrado.id == usuario.id
     assert par.access_token and par.refresh_token
-    assert par.session_id == sesion.id
+    assert par.session_id == sesion.family_id
     assert sesion.actor_user_id == sesion.subject_user_id, "no es impersonación"
 
     # El access token verifica y reconstruye el contexto
@@ -297,10 +296,10 @@ async def test_reemitir_un_codigo_invalida_el_anterior(identidad):
 
 # ── Rotación y reuso ──────────────────────────────────────────────────────────
 @pytest.mark.anyio
-async def test_la_sesion_anterior_muere_al_rotar(identidad, sesiones, reloj):
+async def test_el_access_token_anterior_sigue_sirviendo_al_rotar(identidad, sesiones, reloj):
     """
-    Sin poner la anterior en la denylist, su access token sigue sirviendo hasta que venza — o
-    sea hasta dos minutos después de haber rotado.
+    El `sid` es el de la sesión, compartido por el par anterior y el nuevo: el access token
+    anterior vale hasta vencer (`access_ttl`).
     """
     await _usuario_verificado(identidad)
     _, _, par = await identidad.sign_in(
@@ -309,8 +308,7 @@ async def test_la_sesion_anterior_muere_al_rotar(identidad, sesiones, reloj):
 
     await sesiones.refresh(par.refresh_token, transport="cookie")
 
-    with pytest.raises(TokenRevokedError):
-        await sesiones.authenticate(par.access_token, transport="cookie")
+    await sesiones.authenticate(par.access_token, transport="cookie")
 
 
 @pytest.mark.anyio
