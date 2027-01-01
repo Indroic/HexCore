@@ -42,6 +42,7 @@ SPECS: tuple[tuple[str, str, str], ...] = (
     ("impersonate", "ImpersonatePlugin", ""),
     ("passkey", "PasskeyPlugin", 'rp_id="mi-app.com", origins=["https://mi-app.com"]'),
     ("organization", "OrganizationPlugin", ""),
+    ("api_token", "ApiTokenPlugin", ""),
     ("rbac", "RbacPlugin", ""),
     ("drbac", "DrbacPlugin", ""),
 )
@@ -60,7 +61,7 @@ PUNTOS_NEUTROS: tuple[str, ...] = (
     "exception_status_map",
 )
 
-#: Los diecisiete mixins que aportan los seis plugins con tabla. El orden no importa —se
+#: Los mixins que aportan los plugins con tabla. El orden no importa —se
 #: compara como set—, porque `table_names()` los devuelve ordenados por prioridad de plugin y
 #: no por la posición en `SPECS`.
 MIXINS_ESPERADOS: tuple[str, ...] = (
@@ -68,6 +69,7 @@ MIXINS_ESPERADOS: tuple[str, ...] = (
     "OAuthStateMixin",
     "PasskeyMixin",
     "PasskeyChallengeMixin",
+    "ApiTokenMixin",
     "OrganizationMixin",
     "MemberMixin",
     "InvitationMixin",
@@ -180,7 +182,7 @@ class TestSinSqlAlchemy:
             """,
         )
         assert resultado.returncode == 0, resultado.stderr
-        assert "ok 8" in resultado.stdout
+        assert "ok 9" in resultado.stdout
 
     def test_el_registro_valida(self) -> None:
         """
@@ -212,7 +214,7 @@ class TestSinSqlAlchemy:
             _imports_de_plugins(),
             f"registro = PluginRegistry({_construcciones()})",
             """
-            assert len(registro.routers()) == 8, registro.routers()
+            assert len(registro.routers()) == 9, registro.routers()
             assert len(registro.exception_status_map()) > 20
             registro.hooks()
             print("ok")
@@ -329,7 +331,7 @@ class TestSinBeanie:
             f"registro = PluginRegistry({_construcciones()})",
             """
             registro.validate()
-            assert len(registro.table_names()) == 17
+            assert len(registro.table_names()) == 18
             print("ok")
             """,
         )

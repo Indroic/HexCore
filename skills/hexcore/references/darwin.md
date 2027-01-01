@@ -277,7 +277,7 @@ list that belongs in `DARWIN_PLUGINS`.
 
 ---
 
-## The eight bundled plugins
+## The nine bundled plugins
 
 | Extra | Plugin | What it adds |
 | :-- | :-- | :-- |
@@ -287,11 +287,12 @@ list that belongs in `DARWIN_PLUGINS`.
 | `[darwin-impersonate]` | `impersonate` | "Sign in as", audited |
 | `[darwin-passkey]` | `passkey` | WebAuthn |
 | `[darwin-organization]` | `organization` | Organizations, members, invitations |
+| `[darwin-api-token]` | `api_token` | Tokens for another system to call the API; the actor is a `SystemPrincipal` |
 | `[darwin-rbac]` | `rbac` | Persisted, assignable roles and permissions |
 | `[darwin-drbac]` | `drbac` | Conditional policies + contextual role bindings, on top of `rbac` |
 
 Every plugin extra pulls in `hexcore[darwin]`, so installing one brings the core it needs.
-Six of the eight add no new dependencies today and still earn their extra: it is the stable
+Seven of the nine add no new dependencies today and still earn their extra: it is the stable
 name where a future dependency lands (`[darwin-passkey]` did not have `webauthn` until it
 did), it makes the install command work, and it documents the surface where consumers look.
 

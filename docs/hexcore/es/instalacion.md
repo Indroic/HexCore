@@ -45,6 +45,7 @@ tenerlo, es un extra**.
 | `[darwin-impersonate]` | `hexcore[darwin]` | «Entrar como» otro usuario, auditado |
 | `[darwin-passkey]` | `hexcore[darwin]` + webauthn | WebAuthn |
 | `[darwin-organization]` | `hexcore[darwin]` | Organizaciones, miembros e invitaciones |
+| `[darwin-api-token]` | `hexcore[darwin]` | Tokens para que otro sistema llame a la API |
 
 ```sh
 pip install "hexcore[darwin-sqlalchemy,darwin-two-factor]"

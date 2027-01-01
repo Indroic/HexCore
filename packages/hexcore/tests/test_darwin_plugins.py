@@ -869,6 +869,7 @@ def _plugins_de_serie() -> list[DarwinPlugin]:
     barrido automático del paquete no podría instanciarlo, y un plugin que el barrido saltea
     es justamente el que se escapa de esta verificación.
     """
+    from hexcore.darwin.plugins.api_token import ApiTokenPlugin
     from hexcore.darwin.plugins.drbac import DrbacPlugin
     from hexcore.darwin.plugins.impersonate import ImpersonatePlugin
     from hexcore.darwin.plugins.oauth import OAuthPlugin
@@ -878,6 +879,7 @@ def _plugins_de_serie() -> list[DarwinPlugin]:
     from hexcore.darwin.plugins.two_factor import TwoFactorPlugin
 
     return [
+        ApiTokenPlugin(),
         DrbacPlugin(),
         ImpersonatePlugin(),
         MagicLinkPlugin(),

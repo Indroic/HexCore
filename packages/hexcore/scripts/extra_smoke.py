@@ -71,6 +71,7 @@ PROMESAS: dict[str, tuple[tuple[str, str], ...]] = {
     "darwin-oauth": (("hexcore.darwin.plugins.oauth", "OAuthPlugin"),),
     "darwin-impersonate": (("hexcore.darwin.plugins.impersonate", "ImpersonatePlugin"),),
     "darwin-passkey": (("hexcore.darwin.plugins.passkey", "PasskeyPlugin"),),
+    "darwin-api-token": (("hexcore.darwin.plugins.api_token", "ApiTokenPlugin"),),
     "darwin-organization": (
         ("hexcore.darwin.plugins.organization", "OrganizationPlugin"),
     ),

@@ -117,6 +117,11 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
             _avisar_sin_cablear()
             return None
 
+        for plugin in contenedor.plugins.plugins:
+            contexto = await plugin.authenticate_request(request)
+            if contexto is not None:
+                return contexto
+
         from hexcore.darwin.infrastructure.transports import TransportResolver
 
         resolver = TransportResolver(cookies=contenedor.config.cookies)

@@ -93,6 +93,7 @@ CONTRATO_PLUGINS = {
     "two_factor": ("TwoFactorRepository",),
     "oauth": ("OAuthStateRepository",),
     "passkey": ("PasskeyRepository", "PasskeyChallengeRepository"),
+    "api_token": ("ApiTokenRepository",),
     "organization": (
         "OrganizationRepository",
         "MemberRepository",

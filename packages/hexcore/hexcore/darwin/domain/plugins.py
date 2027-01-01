@@ -43,6 +43,7 @@ import typing as t
 
 if t.TYPE_CHECKING:
     from hexcore.darwin.domain.authorization import AuthorizationProvider
+    from hexcore.darwin.domain.context import AuthContext
 
 __all__ = [
     "HookPhase",
@@ -233,6 +234,19 @@ class DarwinPlugin(abc.ABC):
         Tuplas y no instancias porque Starlette los instancia él, pasándole la app.
         """
         return ()
+
+    async def authenticate_request(
+        self, request: t.Any
+    ) -> "AuthContext[t.Any] | None":
+        """
+        El contexto de un request cuya credencial es de **este** plugin, o `None` si no lo es.
+
+        `AuthContextMiddleware` les pregunta a los plugins antes de probar la sesión de Darwin.
+        Es para credenciales que no son una sesión —un token de API— y por eso no alcanza con
+        `http_middlewares()`: un middleware agregado por fuera del de Darwin publicaría un
+        contexto que el de Darwin pisa enseguida.
+        """
+        return None
 
     def routers(self) -> t.Sequence[t.Any]:
         """Routers a montar (`APIRouter`, o `(APIRouter, kwargs)`)."""

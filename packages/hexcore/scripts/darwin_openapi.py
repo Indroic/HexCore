@@ -56,6 +56,7 @@ def _construir_app() -> t.Any:
     """
     from hexcore.darwin import PluginRegistry, build_identity_router
     from hexcore.darwin.plugins.impersonate import ImpersonatePlugin
+    from hexcore.darwin.plugins.api_token import ApiTokenPlugin
     from hexcore.darwin.plugins.magic_link import MagicLinkPlugin
     from hexcore.darwin.plugins.oauth import OAuthPlugin
     from hexcore.darwin.plugins.organization import OrganizationPlugin
@@ -74,6 +75,7 @@ def _construir_app() -> t.Any:
             PasskeyPlugin(rp_id="darwin-openapi.local", origins=["https://darwin-openapi.local"]),
             ImpersonatePlugin(),
             OrganizationPlugin(),
+            ApiTokenPlugin(),
             RbacPlugin(),
             DrbacPlugin(),
         ]

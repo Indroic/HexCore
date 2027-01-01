@@ -72,12 +72,12 @@ pip install hexcore                       # or: pip install "hexcore[api,sql,dar
 npm install @hexcore-js/darwin-client
 ```
 
-Python ≥ 3.12 · Node ≥ 20. There are **17 extras**:
+Python ≥ 3.12 · Node ≥ 20. There are **20 extras**:
 
 | Group | Extras |
 | :-- | :-- |
 | Core | `api`, `sql`, `mongo`, `redis`, `rabbitmq`, `procrastinate`, `celery` |
-| Identity | `darwin`, `darwin-sqlalchemy`, `darwin-beanie`, `darwin-magic-link`, `darwin-two-factor`, `darwin-oauth`, `darwin-impersonate`, `darwin-passkey`, `darwin-organization` |
+| Identity | `darwin`, `darwin-sqlalchemy`, `darwin-beanie`, `darwin-magic-link`, `darwin-two-factor`, `darwin-oauth`, `darwin-impersonate`, `darwin-passkey`, `darwin-organization`, `darwin-api-token`, `darwin-rbac`, `darwin-drbac` |
 | Everything | `all` |
 
 Extra-by-extra table in [installation](./docs/hexcore/en/installation.md) ·
@@ -223,6 +223,7 @@ adds the rest without the core knowing about them:
 | `impersonate` | "Sign in as", audited with reason and expiry |
 | `passkey` | WebAuthn |
 | `organization` | Organizations, members and invitations |
+| `api_token` | Tokens for another system to call the API |
 
 ```python
 from hexcore.darwin import IdentityConfig, build_identity_router, configure_identity, identity_startup_steps
