@@ -1,3 +1,9 @@
+## hexcore-v11.9.0 (2027-01-01)
+
+### Feat
+
+- **darwin**: plugin api_token para que otro sistema llame a la API sin ser un usuario
+
 ## hexcore-v11.8.0 (2026-12-24)
 
 ### Feat
