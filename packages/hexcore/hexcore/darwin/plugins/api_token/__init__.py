@@ -41,6 +41,7 @@ from hexcore.darwin.plugins.api_token.domain import (
 )
 
 if t.TYPE_CHECKING:
+    from hexcore.darwin.domain.authorization import AuthorizationProvider
     from hexcore.darwin.domain.context import AuthContext
     from hexcore.darwin.plugins.api_token.orms.sqlalchemy.models_mixins import (
         ApiTokenMixin as ApiTokenMixin,
@@ -129,6 +130,13 @@ class ApiTokenPlugin(DarwinPlugin):
         return await self.service().authenticate(
             token.strip(), request.headers.get(OPERATOR_HEADER)
         )
+
+    def authorization_providers(self) -> t.Sequence["AuthorizationProvider"]:
+        from hexcore.darwin.plugins.api_token.provider import (
+            ApiTokenAuthorizationProvider,
+        )
+
+        return (ApiTokenAuthorizationProvider(),)
 
     def tables(self) -> t.Mapping[str, type]:
         from hexcore.darwin.plugins.api_token.orms.sqlalchemy.models_mixins import (

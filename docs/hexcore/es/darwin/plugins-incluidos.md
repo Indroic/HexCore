@@ -281,6 +281,9 @@ El actor de esa petición es un `SystemPrincipal` llamado `Indroic (Central)`, c
 del token como scopes. No es un usuario: no hay fila en `darwin_user`, y una ruta que necesite
 uno tiene que rechazarlo. Guardá `auth.actor_id` como texto donde muestres quién hizo la acción.
 
+El plugin aporta su propio proveedor de autorización: `authorize` y `require_permission` respetan
+esos permisos aunque tu motor no incluya `ScopeAuthorizationProvider`.
+
 | Ruta | Qué hace |
 | :-- | :-- |
 | `GET /auth/api-tokens` | Lista, también los revocados |
