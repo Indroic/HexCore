@@ -318,6 +318,9 @@ The actor of that request is a `SystemPrincipal` named `Indroic (Central)`, with
 permissions as scopes. It is not a user: there is no `darwin_user` row, and a route that needs
 one has to reject it. Store `auth.actor_id` as text wherever you show who did something.
 
+The plugin brings its own authorization provider: `authorize` and `require_permission` honour
+those permissions even if your engine leaves out `ScopeAuthorizationProvider`.
+
 | Route | What it does |
 | :-- | :-- |
 | `GET /auth/api-tokens` | Lists them, revoked ones included |

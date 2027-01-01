@@ -233,6 +233,63 @@ class TestPeticiones:
         assert respuesta.json()["email"] == "admin@ejemplo.com"
 
 
+class TestMotorSoloDePlugins:
+    """Una app puede armar el motor sin `ScopeAuthorizationProvider`: el plugin decide igual."""
+
+    @pytest.fixture(autouse=True)
+    def _motor(self, client: TestClient) -> None:
+        from hexcore.darwin.application.authorization import AuthorizationEngine
+        from hexcore.darwin.application.container import get_identity_container
+
+        contenedor = get_identity_container()
+        contenedor._authorizer = AuthorizationEngine(
+            contenedor.plugins.authorization_providers()
+        )
+
+    def test_el_token_puede_lo_que_dice_su_lista_y_nada_mas(self, client: TestClient):
+        _, secreto = _crear(VER)
+
+        assert client.get("/contabilidad", headers=_cabeceras(secreto)).status_code == 200
+        assert client.post("/ventas", headers=_cabeceras(secreto)).status_code == 403
+        assert (
+            client.get("/auth/api-tokens", headers=_cabeceras(secreto)).status_code == 403
+        )
+
+    def test_el_permiso_se_compara_exacto(self, client: TestClient):
+        from hexcore.darwin.application.container import get_identity_container
+        from hexcore.darwin.domain.authorization import AccessRequest
+
+        _, secreto = _crear(VER)
+        motor = get_identity_container().authorizer()
+
+        async def efecto(accion: str) -> str:
+            contexto = await get_api_token_service().authenticate(secreto, "Indroic")
+            assert contexto is not None
+            return (
+                await motor.decide(AccessRequest(context=contexto, action=accion))
+            ).effect
+
+        assert asyncio.run(efecto(VER)) == "allow"
+        for otra in ("contabilidad", f"{VER}.todo", "contabilidad.*"):
+            assert asyncio.run(efecto(otra)) == "deny"
+
+    def test_no_le_da_nada_a_un_usuario_ni_a_un_proceso_interno(self, client: TestClient):
+        from uuid import uuid4
+
+        from hexcore.darwin.application.container import get_identity_container
+        from hexcore.darwin.domain.authorization import AccessRequest
+        from hexcore.darwin.domain.context import AuthContext, system_context
+
+        motor = get_identity_container().authorizer()
+        usuario = AuthContext.external(uuid4(), scopes={VER})
+        with system_context("cron:cierre", scopes={VER}) as proceso:
+            for contexto in (usuario, proceso):
+                decision = asyncio.run(
+                    motor.decide(AccessRequest(context=contexto, action=VER))
+                )
+                assert decision.effect == "deny"
+
+
 class TestGestion:
     def test_crear_listar_usar_y_revocar(
         self, client: TestClient, admin: dict[str, str]
