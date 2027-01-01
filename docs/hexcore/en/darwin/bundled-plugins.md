@@ -1,4 +1,4 @@
-# The eight bundled plugins
+# The nine bundled plugins
 
 Each one has its own extra. You install the ones you use:
 
@@ -10,7 +10,7 @@ Every plugin extra pulls in `hexcore[darwin]`, so that command brings the core i
 does **not** bring is a storage backend: you choose that, and it is covered in
 [Storage](./storage.md).
 
-Six of the eight add no dependencies at all — they run on stdlib plus the core — and still have
+Seven of the nine add no dependencies at all — they run on stdlib plus the core — and still have
 their own extra: it is the stable name where a future dependency lands without changing your
 install command, and it is the only place anyone reads before installing.
 
@@ -295,6 +295,43 @@ full semantics and the threat model behind the design.
 > **`WithinScope` compares scope paths by segment, never by raw string prefix.** `"org:4"` is not
 > an ancestor of `"org:42/..."` just because the string happens to be a prefix — that exact
 > mistake is the cross-tenant escalation this plugin is built to avoid.
+
+---
+
+## `api_token` — letting another system call the API
+
+```python
+from hexcore.darwin.plugins.api_token import ApiTokenPlugin
+
+ApiTokenPlugin(permissions=["accounting.read", "sale.create"])
+```
+
+A token has a name and an exact list of permissions. The external system sends the token and
+which of its own people is acting:
+
+```http
+Authorization: Bearer hxt_...
+X-Operator: Indroic
+```
+
+The actor of that request is a `SystemPrincipal` named `Indroic (Central)`, with the token's
+permissions as scopes. It is not a user: there is no `darwin_user` row, and a route that needs
+one has to reject it. Store `auth.actor_id` as text wherever you show who did something.
+
+| Route | What it does |
+| :-- | :-- |
+| `GET /auth/api-tokens` | Lists them, revoked ones included |
+| `GET /auth/api-tokens/permissions` | The permissions you can choose from |
+| `POST /auth/api-tokens` | Creates one. **The only time the token is shown** |
+| `DELETE /auth/api-tokens/{token_id}` | Revokes it, from the next request on |
+
+All of them require the `api_token.manage` permission, which no token can hold. Tokens do not
+expire: to replace one, create another with the same name and revoke the old one.
+
+Without `X-Operator`, or with anything other than letters, digits, `.`, `-` or `_`, the response
+is a 401. Whoever holds the token answers for that name: this API cannot verify it.
+
+For a WebSocket, call `get_api_token_service().authenticate(token, operator)` in the handshake.
 
 ---
 

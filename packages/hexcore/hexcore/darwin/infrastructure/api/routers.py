@@ -483,6 +483,7 @@ def build_identity_router(
         """
         from hexcore.darwin.application.container import get_identity_container
 
+        _exigir_usuario(auth)
         subject = auth.subject_id
         revocadas = await get_identity_container().session_service().revoke_all_for(
             t.cast(t.Any, subject), reason="signed-out-everywhere"
@@ -576,6 +577,7 @@ def build_identity_router(
         """
         from hexcore.darwin.application.container import get_identity_container
 
+        _exigir_usuario(auth)
         contenedor = get_identity_container()
         filas = await contenedor.sessions_repository().list_active_for_user(
             t.cast(t.Any, auth.subject_id)
@@ -606,6 +608,19 @@ def build_identity_router(
         ]
 
     return router
+
+
+def _exigir_usuario(auth: "AuthContext[t.Any]") -> None:
+    """
+    403 si quien llama es un sistema: estas rutas son sobre las sesiones de un usuario.
+
+    Sin esto, el nombre del sistema llegaría a la base donde va un UUID, y sería un 500.
+    """
+    from hexcore.darwin.domain.context import Principal
+    from hexcore.darwin.domain.exceptions import AccessDeniedError
+
+    if not isinstance(auth.subject, Principal):
+        raise AccessDeniedError("identity.sessions")
 
 
 def _rate_limit(spec: tuple[int, int] | None) -> list[t.Any]:

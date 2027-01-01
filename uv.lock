@@ -738,6 +738,11 @@ darwin = [
     { name = "fastapi" },
     { name = "joserfc" },
 ]
+darwin-api-token = [
+    { name = "argon2-cffi" },
+    { name = "fastapi" },
+    { name = "joserfc" },
+]
 darwin-beanie = [
     { name = "argon2-cffi" },
     { name = "beanie" },
@@ -852,6 +857,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'all'", specifier = ">=0.116.1" },
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.116.1" },
     { name = "fastapi", marker = "extra == 'darwin'", specifier = ">=0.116.1" },
+    { name = "hexcore", extras = ["darwin"], marker = "extra == 'darwin-api-token'" },
     { name = "hexcore", extras = ["darwin"], marker = "extra == 'darwin-beanie'" },
     { name = "hexcore", extras = ["darwin"], marker = "extra == 'darwin-drbac'" },
     { name = "hexcore", extras = ["darwin"], marker = "extra == 'darwin-impersonate'" },
@@ -880,7 +886,7 @@ requires-dist = [
     { name = "webauthn", marker = "extra == 'all'", specifier = ">=2.0.0" },
     { name = "webauthn", marker = "extra == 'darwin-passkey'", specifier = ">=2.0.0" },
 ]
-provides-extras = ["api", "redis", "mongo", "sql", "rabbitmq", "procrastinate", "celery", "darwin", "darwin-sqlalchemy", "darwin-beanie", "darwin-magic-link", "darwin-two-factor", "darwin-oauth", "darwin-impersonate", "darwin-passkey", "darwin-organization", "darwin-rbac", "darwin-drbac", "all"]
+provides-extras = ["api", "redis", "mongo", "sql", "rabbitmq", "procrastinate", "celery", "darwin", "darwin-sqlalchemy", "darwin-beanie", "darwin-magic-link", "darwin-two-factor", "darwin-oauth", "darwin-impersonate", "darwin-passkey", "darwin-organization", "darwin-api-token", "darwin-rbac", "darwin-drbac", "all"]
 
 [package.metadata.requires-dev]
 dev = [

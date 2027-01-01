@@ -49,7 +49,7 @@ Eso monta nueve rutas bajo `/auth`:
 | Documento | Qué cubre |
 | :-- | :-- |
 | [Almacenamiento](./almacenamiento.md) | Backends, esquema, Alembic, `init_beanie`, modelo de usuario propio |
-| [Plugins incluidos](./plugins-incluidos.md) | Los ocho, con sus rutas y advertencias |
+| [Plugins incluidos](./plugins-incluidos.md) | Los nueve, con sus rutas y advertencias |
 | [Autorización](./autorizacion.md) | `AuthorizationEngine`, `rbac`, `drbac`, y el modelo de amenazas |
 | [Escribir un plugin propio](./plugins-propios.md) | Los puntos de extensión, hooks, y las trampas |
 

@@ -45,6 +45,7 @@ espera si aportás tablas.
 | `exception_status_map()` | `{ExcepciónDelPlugin: status}` | `create_app` lo mergea |
 | `middlewares()` | `AbstractMiddleware` del pipeline CQRS | Al construir el pipeline |
 | `http_middlewares()` | `(clase, kwargs)` para Starlette | Al construir la app |
+| `authenticate_request(request)` | El `AuthContext` de una credencial propia | En cada petición, antes de probar la sesión |
 | `startup_steps()` | `StartupStep` para `build_lifespan` | Al arrancar |
 | `tables()` | Mixins de SQLAlchemy, por nombre | **Nunca**: lo llama el consumidor |
 

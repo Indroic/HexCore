@@ -46,6 +46,7 @@ you contribute tables.
 | `exception_status_map()` | `{PluginException: status}` | `create_app` merges it |
 | `middlewares()` | CQRS pipeline middleware | When the pipeline is built |
 | `http_middlewares()` | `(class, kwargs)` for Starlette | When the app is built |
+| `authenticate_request(request)` | The `AuthContext` for a credential of its own | On every request, before trying the session |
 | `startup_steps()` | `StartupStep`s for `build_lifespan` | At startup |
 | `tables()` | SQLAlchemy mixins, by name | **Never**: the consumer calls it |
 

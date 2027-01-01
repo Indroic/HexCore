@@ -88,7 +88,7 @@ pip install "hexcore[all]"
 | Group | Extras |
 | :-- | :-- |
 | Core | `api`, `sql`, `mongo`, `redis`, `rabbitmq`, `procrastinate`, `celery` |
-| Identity | `darwin`, `darwin-sqlalchemy`, `darwin-beanie`, `darwin-magic-link`, `darwin-two-factor`, `darwin-oauth`, `darwin-impersonate`, `darwin-passkey`, `darwin-organization` |
+| Identity | `darwin`, `darwin-sqlalchemy`, `darwin-beanie`, `darwin-magic-link`, `darwin-two-factor`, `darwin-oauth`, `darwin-impersonate`, `darwin-passkey`, `darwin-organization`, `darwin-api-token`, `darwin-rbac`, `darwin-drbac` |
 | Everything | `all` |
 
 The full table, with what each one enables, is in

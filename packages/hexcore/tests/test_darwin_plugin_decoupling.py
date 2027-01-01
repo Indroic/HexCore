@@ -44,6 +44,7 @@ PLUGINS: tuple[tuple[str, str], ...] = (
     ("impersonate", "darwin-impersonate"),
     ("passkey", "darwin-passkey"),
     ("organization", "darwin-organization"),
+    ("api_token", "darwin-api-token"),
     ("rbac", "darwin-rbac"),
     ("drbac", "darwin-drbac"),
 )

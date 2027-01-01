@@ -346,6 +346,7 @@ jobs:
           - darwin-impersonate
           - darwin-passkey
           - darwin-organization
+          - darwin-api-token
           - darwin-rbac
           - darwin-drbac
           - all
