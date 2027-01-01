@@ -1,3 +1,18 @@
+## darwin-client-v1.10.0 (2027-01-01)
+
+### Feat
+
+- **darwin**: plugin api_token para que otro sistema llame a la API sin ser un usuario
+- **ci**: allow manual release bump recovery
+- **domain**: versión de UUID configurable, global o por entidad y modelo
+
+### Fix
+
+- **ci**: route version bumps through GitHub App PRs
+- **darwin**: document stable session state
+- **darwin**: revocar durante una rotación no deja la sesión viva
+- **darwin**: el session_id no cambia al refrescar el token
+
 ## darwin-client-v1.9.0 (2026-11-13)
 
 ### Feat
