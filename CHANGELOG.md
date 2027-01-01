@@ -1,3 +1,9 @@
+## hexcore-v11.9.1 (2027-01-01)
+
+### Fix
+
+- **darwin**: los permisos de un token de API valen con cualquier motor de autorización
+
 ## hexcore-v11.9.0 (2027-01-01)
 
 ### Feat
